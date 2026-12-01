@@ -10,6 +10,15 @@ const $ = function (id) {
   return document.getElementById(id);
 };
 
+// O modo demonstração carrega este mesmo arquivo com base "/demo": todas as
+// chamadas passam a bater na API fictícia, nunca na administrativa real.
+const PAINEL_DEMO = Boolean(window.SENTINELA_PAINEL && window.SENTINELA_PAINEL.demo);
+const BASE_API = (window.SENTINELA_PAINEL && window.SENTINELA_PAINEL.base) || "";
+
+function urlApi(caminho) {
+  return BASE_API + caminho;
+}
+
 const ICONE_LIXEIRA =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V5h6v2"/><path d="m6 7 1 13h10l1-13"/><path d="M10 11v5M14 11v5"/></svg>';
 
@@ -34,6 +43,7 @@ const estado = {
   dispositivos: [],
   euSuperadmin: false,
   periodoGrafico: 14,
+  secoesCarregadas: {},
   resumoCarregado: false,
   resumoAssinatura: "",
   ultimaAtualizacao: null,
@@ -88,7 +98,7 @@ async function api(caminho, opcoes) {
   const metodo = configuracao.method || "GET";
   let resposta;
   try {
-    resposta = await fetch(caminho, {
+    resposta = await fetch(urlApi(caminho), {
       credentials: "same-origin",
       method: metodo,
       headers: Object.assign({ "Content-Type": "application/json" }, configuracao.headers || {}),
@@ -99,7 +109,7 @@ async function api(caminho, opcoes) {
     throw erro;
   }
 
-  if (resposta.status === 401) {
+  if (resposta.status === 401 && !PAINEL_DEMO) {
     window.location.href = "/login";
     throw new Error("Sessão expirada.");
   }
@@ -115,6 +125,9 @@ async function api(caminho, opcoes) {
     marcarAtualizacaoFalha();
     throw new Error((corpo && corpo.erro) || "Erro " + resposta.status + " ao chamar " + caminho);
   }
+  // Criar, editar ou excluir invalida o que está em memória: na próxima visita
+  // à aba os dados são buscados de novo.
+  if (metodo !== "GET") estado.secoesCarregadas = {};
   if (metodo === "GET") marcarAtualizacaoOk();
   return corpo;
 }
@@ -128,6 +141,160 @@ function criar(tag, classe, texto) {
 
 function limpar(elemento) {
   elemento.replaceChildren();
+}
+
+// ---------------------------------------------------------------------------
+// Carregamento
+// ---------------------------------------------------------------------------
+
+// A tela de carregamento cobre o painel até a primeira carga terminar. Se a
+// rede estiver lenta, ela mesma avisa: assim o atraso é lido como conexão da
+// máquina, não como painel travado.
+const CARREGAMENTO_LENTO = 6000;
+const CARREGAMENTO_SEM_RESPOSTA = 20000;
+let temporizadoresCarregamento = [];
+
+function encerrarTemporizadoresCarregamento() {
+  temporizadoresCarregamento.forEach(function (timer) {
+    window.clearTimeout(timer);
+  });
+  temporizadoresCarregamento = [];
+}
+
+function prepararCarregamento() {
+  const tela = $("carregando-inicial");
+  if (!tela) return;
+  const detalhe = $("carregando-detalhe");
+  const repetir = $("carregando-repetir");
+  tela.hidden = false;
+  tela.classList.remove("saindo");
+
+  temporizadoresCarregamento.push(
+    window.setTimeout(function () {
+      if (!detalhe || tela.hidden) return;
+      detalhe.textContent = "Conexão lenta. Continuamos tentando.";
+      detalhe.hidden = false;
+    }, CARREGAMENTO_LENTO),
+  );
+
+  temporizadoresCarregamento.push(
+    window.setTimeout(function () {
+      if (!detalhe || tela.hidden) return;
+      detalhe.textContent = "O servidor não respondeu. Verifique a conexão e tente de novo.";
+      detalhe.hidden = false;
+      if (repetir) repetir.hidden = false;
+    }, CARREGAMENTO_SEM_RESPOSTA),
+  );
+
+  if (repetir && !repetir.dataset.ligado) {
+    repetir.dataset.ligado = "1";
+    repetir.addEventListener("click", function () {
+      window.location.reload();
+    });
+  }
+}
+
+function liberarCarregamento() {
+  const tela = $("carregando-inicial");
+  if (!tela) return;
+  encerrarTemporizadoresCarregamento();
+  // A tela sai assim que a carga termina, sem espera de transição.
+  tela.hidden = true;
+  tela.classList.remove("saindo");
+}
+
+/**
+ * Botão ocupado: troca o rótulo por "Atualizando…" e bloqueia cliques
+ * repetidos enquanto a requisição está em andamento.
+ */
+function marcarBotaoCarregando(botao, ativo) {
+  if (!botao) return;
+  if (ativo) {
+    if (!botao.dataset.rotuloOriginal) {
+      botao.dataset.rotuloOriginal = botao.textContent;
+    }
+    botao.textContent = "Atualizando…";
+    botao.disabled = true;
+    botao.setAttribute("aria-busy", "true");
+    return;
+  }
+  if (botao.dataset.rotuloOriginal) {
+    botao.textContent = botao.dataset.rotuloOriginal;
+    delete botao.dataset.rotuloOriginal;
+  }
+  botao.disabled = false;
+  botao.removeAttribute("aria-busy");
+}
+
+// Reaproveitamento entre abas: o conteúdo já renderizado continua válido por
+// 30 s. Voltar para uma aba nesse intervalo não dispara consulta nem redesenho;
+// qualquer alteração (POST, PUT, DELETE) invalida a marcação.
+const VALIDADE_SECAO = 30000;
+
+function secaoCarregadaRecentemente(secao) {
+  const marca = estado.secoesCarregadas[secao];
+  return Boolean(marca) && Date.now() - marca < VALIDADE_SECAO;
+}
+
+function marcarSecaoCarregada(secao) {
+  estado.secoesCarregadas[secao] = Date.now();
+}
+
+// Valor que ainda está sendo consultado: barra neutra em vez de “—”, que
+// poderia ser lida como ausência de dado.
+function definirValorCarregado(elemento, texto) {
+  if (!elemento) return;
+  elemento.classList.remove("valor-pendente");
+  elemento.textContent = texto;
+}
+
+function removerErroCarregamento(secao) {
+  const bloco = document.querySelector('[data-painel="' + secao + '"]');
+  if (!bloco) return;
+  bloco.querySelectorAll(".aviso-erro").forEach(function (aviso) {
+    aviso.remove();
+  });
+}
+
+function mostrarErroCarregamento(secao) {
+  const bloco = document.querySelector('[data-painel="' + secao + '"]');
+  if (!bloco) return;
+  // Sem resposta, o esqueleto e as legendas de espera saem de cena: eles não
+  // podem ficar presos na tela nem se confundir com ausência de registros.
+  bloco.querySelectorAll(".carregando-esqueleto, .esqueleto-cartao").forEach(function (item) {
+    item.remove();
+  });
+  bloco.querySelectorAll(".grafico-vazio").forEach(function (vazio) {
+    if (vazio.textContent.indexOf("Carregando") >= 0) {
+      vazio.textContent = "Não foi possível carregar estes dados.";
+    }
+  });
+  ["resumo-listagem", "contador-regras", "atividades-resumo", "resumo-dispositivos"].forEach(
+    function (id) {
+      const alvo = $(id);
+      if (alvo && alvo.textContent.indexOf("Carregando") >= 0) alvo.textContent = "";
+    },
+  );
+  removerErroCarregamento(secao);
+
+  const aviso = criar("div", "aviso-erro");
+  aviso.setAttribute("role", "alert");
+  aviso.appendChild(criar("p", null, "Não foi possível carregar o conteúdo desta aba."));
+  const tentar = criar("button", "botao pequeno", "Tentar de novo");
+  tentar.type = "button";
+  tentar.addEventListener("click", function () {
+    removerErroCarregamento(secao);
+    carregarConteudoSecao(secao)
+      .then(function () {
+        marcarSecaoCarregada(secao);
+      })
+      .catch(tratarErro);
+  });
+  aviso.appendChild(tentar);
+
+  const cabecalho = bloco.querySelector(".secao-cabecalho");
+  if (cabecalho) cabecalho.after(aviso);
+  else bloco.prepend(aviso);
 }
 
 function esqueletoLinhas(corpo, quantidade, colunas) {
@@ -204,6 +371,23 @@ function quando(iso) {
 function diaCurto(iso) {
   const partes = String(iso).split("-");
   return partes.length === 3 ? partes[2] + "/" + partes[1] : iso;
+}
+
+// Datas do painel são locais (AAAA-MM-DD). O calendário não deve oferecer
+// dias futuros: não há alerta registrado depois de hoje.
+function hojeLocalISO() {
+  const agora = new Date();
+  const mes = String(agora.getMonth() + 1).padStart(2, "0");
+  const dia = String(agora.getDate()).padStart(2, "0");
+  return agora.getFullYear() + "-" + mes + "-" + dia;
+}
+
+function limitarDatasAoHoje() {
+  const hoje = hojeLocalISO();
+  ["filtro-de", "filtro-ate", "periodo-de", "periodo-ate"].forEach(function (id) {
+    const campo = $(id);
+    if (campo) campo.max = hoje;
+  });
 }
 
 function numero(valor) {
@@ -296,6 +480,12 @@ function avisar(texto, tipo) {
 function tratarErro(erro) {
   console.error(erro);
   marcarAtualizacaoFalha();
+  // Falha de rede não tem mensagem útil do navegador ("Failed to fetch"):
+  // o aviso diz o que aconteceu e o que fazer.
+  if (erro instanceof TypeError) {
+    avisar("Não foi possível conectar. Verifique a conexão e tente de novo.", "erro");
+    return;
+  }
   avisar(erro instanceof Error ? erro.message : "Erro inesperado.", "erro");
 }
 
@@ -335,16 +525,59 @@ function abrirPopoverInfo(botao, titulo, texto) {
   popoverGatilho = botao;
   botao.setAttribute("aria-expanded", "true");
 
-  const area = botao.getBoundingClientRect();
-  const largura = Math.min(340, window.innerWidth - 24);
+  posicionarPopoverInfo();
+  fechar.focus({ preventScroll: true });
+}
+
+/**
+ * Mantém o pop-up preso ao botão que o abriu.
+ *
+ * A posição é recalculada a cada rolagem (inclusive em contêineres internos)
+ * e a cada redimensionamento. Se o botão sair da área visível, o pop-up fecha:
+ * uma caixa flutuando longe do botão seria lida como informação solta.
+ */
+function posicionarPopoverInfo() {
+  const popover = $("popover-info");
+  if (!popover || popover.hidden || !popoverGatilho) return;
+
+  const area = popoverGatilho.getBoundingClientRect();
+  const visivel =
+    area.width > 0 &&
+    area.height > 0 &&
+    area.bottom > 0 &&
+    area.top < window.innerHeight &&
+    area.right > 0 &&
+    area.left < window.innerWidth;
+  if (!visivel) {
+    fecharPopoverInfo();
+    return;
+  }
+
+  const largura = Math.min(380, window.innerWidth - 24);
   popover.style.width = largura + "px";
   const esquerda = Math.max(12, Math.min(area.left, window.innerWidth - largura - 12));
-  const altura = popover.offsetHeight || 160;
+  const altura = popover.offsetHeight || 180;
   const abaixo = area.bottom + 8;
-  const topo = abaixo + altura < window.innerHeight - 12 ? abaixo : Math.max(12, area.top - altura - 8);
+  const topo = Math.min(
+    Math.max(
+      12,
+      abaixo + altura < window.innerHeight - 12
+        ? abaixo
+        : area.top - altura - 8,
+    ),
+    Math.max(12, window.innerHeight - altura - 12),
+  );
   popover.style.left = esquerda + "px";
   popover.style.top = topo + "px";
-  fechar.focus({ preventScroll: true });
+}
+
+let popoverAnimacao = 0;
+function agendarPosicaoPopover() {
+  if (popoverAnimacao) return;
+  popoverAnimacao = window.requestAnimationFrame(function () {
+    popoverAnimacao = 0;
+    posicionarPopoverInfo();
+  });
 }
 
 // Confirmação reutilizável (dialog nativo)
@@ -368,12 +601,20 @@ function confirmar(titulo, texto, rotulo, aoConfirmar) {
 // ---------------------------------------------------------------------------
 
 function atualizarRotuloTema() {
-  const escuro = document.documentElement.dataset.tema === "escuro";
-  const botao = $("alternar-tema");
-  if (!botao) return;
-  botao.setAttribute("aria-pressed", String(escuro));
-  const rotulo = $("tema-rotulo");
-  if (rotulo) rotulo.textContent = escuro ? "Modo claro" : "Modo escuro";
+  const atual = document.documentElement.dataset.tema === "escuro" ? "escuro" : "claro";
+  document.querySelectorAll("[data-tema-opcao]").forEach(function (opcao) {
+    opcao.setAttribute("aria-pressed", String(opcao.dataset.temaOpcao === atual));
+  });
+}
+
+function definirTema(tema) {
+  if (tema !== "claro" && tema !== "escuro") return;
+  const atual = document.documentElement.dataset.tema === "escuro" ? "escuro" : "claro";
+  if (tema === atual) {
+    atualizarRotuloTema();
+    return;
+  }
+  alternarTema();
 }
 
 function alternarTema() {
@@ -403,65 +644,100 @@ function irPara(secao) {
     botao.classList.toggle("ativo", botao.dataset.ir === secao);
   });
   window.scrollTo({ top: 0, behavior: "smooth" });
-  carregarSecao(secao);
+
+  removerErroCarregamento(secao);
+  return carregarSecao(secao).catch(function (erro) {
+    mostrarErroCarregamento(secao);
+    throw erro;
+  });
 }
 
+/**
+ * Aba já carregada e ainda válida aparece na hora, sem consulta e sem redesenho.
+ * Fora disso, apenas a área de conteúdo de cada seção sinaliza a espera.
+ */
 function carregarSecao(secao) {
-  if (secao === "visao") {
-    carregarResumo();
-  } else if (secao === "regras") {
-    Promise.all([carregarAreas(), carregarRegras()]).catch(tratarErro);
-  } else if (secao === "areas") {
-    Promise.all([carregarAreas(), carregarRegras()]).catch(tratarErro);
-  } else if (secao === "mensagens") {
-    carregarMensagens().catch(tratarErro);
-  } else if (secao === "alertas") {
-    carregarAreas()
-      .then(popularFiltroDepartamento)
-      .then(function () {
-        restaurarFiltros();
-        return carregarAlertas(1);
-      })
-      .catch(tratarErro);
-  } else if (secao === "administradores") {
-    Promise.all([carregarAdmins(), carregarAtividades(1)]).catch(tratarErro);
-  } else if (secao === "monitoramento") {
-    Promise.all([
+  if (secao === "visao") return carregarResumo();
+  if (secaoCarregadaRecentemente(secao)) return Promise.resolve();
+  return carregarConteudoSecao(secao).then(function (resultado) {
+    marcarSecaoCarregada(secao);
+    return resultado;
+  });
+}
+
+function carregarConteudoSecao(secao) {
+  if (secao === "regras" || secao === "areas") {
+    return Promise.all([carregarAreas(), carregarRegras()]);
+  }
+  if (secao === "mensagens") {
+    return carregarMensagens();
+  }
+  if (secao === "alertas") {
+    return carregarAlertasDaSecao();
+  }
+  if (secao === "administradores") {
+    return Promise.all([carregarAdmins(), carregarAtividades(1)]);
+  }
+  if (secao === "monitoramento") {
+    return Promise.all([
       carregarMonitoramento(),
       carregarDispositivos(),
       carregarInstalacao(),
-    ]).catch(tratarErro);
+    ]);
   }
+  return Promise.resolve();
+}
+
+/**
+ * A tabela não espera os departamentos: os dois pedidos saem juntos. Só existe
+ * uma segunda consulta se havia um departamento salvo ainda não aplicado.
+ */
+function carregarAlertasDaSecao() {
+  restaurarFiltros();
+  const tabela = carregarAlertas(1);
+  const filtros = carregarAreas()
+    .then(popularFiltroDepartamento)
+    .then(function () {
+      if ($("filtro-departamento").value !== estado.filtros.departamento) {
+        return carregarAlertas(1);
+      }
+      return null;
+    })
+    .catch(function () {
+      /* sem a lista de departamentos a tabela continua utilizável */
+    });
+  return Promise.all([tabela, filtros]);
 }
 
 // ---------------------------------------------------------------------------
 // Visão geral
 // ---------------------------------------------------------------------------
 
-function variacaoTexto(valor, sufixo) {
-  if (typeof valor !== "number" || Number.isNaN(valor)) return "";
-  const sinal = valor > 0 ? "+" : valor < 0 ? "−" : "";
-  return sinal + percentual(Math.abs(valor)) + (sufixo || "");
-}
-
-function detalheDoTotal(dados) {
-  const base = plural(
-    dados.departamentos_ativos,
-    "departamento com alertas",
-    "departamentos com alertas",
-  );
-  const tendencia = dados.tendencia || {};
-  const variacao = variacaoTexto(tendencia.variacao, " vs. período anterior");
-  if (variacao) return base + " · " + variacao;
-  return base;
-}
-
 function detalheDaTaxaEnvio(dados) {
-  const base =
-    numero(dados.total_enviou) + " envios · " + numero(dados.total_cancelou) + " cancelamentos";
-  const tendencia = dados.tendencia || {};
-  const variacao = variacaoTexto(tendencia.variacao_envio, " p.p. vs. período anterior");
-  return variacao ? base + " · " + variacao : base;
+  // Deixa explícito o conjunto considerado: os alertas do período selecionado,
+  // com decisão registrada. É diferente do denominador dos cancelamentos, que
+  // olha apenas os níveis médio e alto e cobre todo o histórico.
+  return (
+    numero(dados.periodo_enviou) +
+    " envios de " +
+    plural(dados.periodo_total, "alerta", "alertas") +
+    " no período"
+  );
+}
+
+// A tolerância reclassifica os departamentos na hora, sem ida ao servidor:
+// o mesmo critério do painel (ao menos 3 alertas e taxa de alto risco acima
+// do limite) é reaplicado aos dados já carregados.
+function aplicarToleranciaAoVivo(valor) {
+  const base = estado.resumoDados;
+  if (!base) return;
+  const limiar = Math.min(Math.max(Number(valor) || 0, 0), 100);
+  const gargalos = (base.por_departamento || []).filter(function (item) {
+    return Number(item.total) >= 3 && Number(item.taxa_alto) >= limiar;
+  });
+  const dados = Object.assign({}, base, { gargalos: gargalos, limiar: limiar });
+  desenharLetramento(dados);
+  estado.gargalos = gargalos.length;
 }
 
 async function carregarResumo() {
@@ -483,31 +759,52 @@ async function carregarResumo() {
     const assinatura = JSON.stringify(dados);
     if (estado.resumoCarregado && assinatura === estado.resumoAssinatura) return;
 
-    animarMetrica($("kpi-total"), dados.total, function (valor) {
+    // Os três cartões usam a mesma janela do gráfico (últimos N dias). O total
+    // histórico aparece como complemento explícito, para não misturar períodos
+    // sem avisar.
+    const periodo = Number(dados.periodo_dias || dados.periodo || estado.periodoGrafico);
+    const totalPeriodo = Number(dados.periodo_total) || 0;
+    const altoPeriodo = Number(dados.periodo_alto) || 0;
+    animarMetrica($("kpi-total"), totalPeriodo, function (valor) {
       return numero(Math.round(valor));
     });
-    $("kpi-total-detalhe").textContent = detalheDoTotal(dados);
-    animarMetrica($("kpi-alto"), dados.total_alto, function (valor) {
+    if ($("kpi-total-detalhe")) {
+      $("kpi-total-detalhe").textContent =
+        "últimos " +
+        periodo +
+        " dias · " +
+        numero(dados.total) +
+        " total";
+    }
+    animarMetrica($("kpi-alto"), altoPeriodo, function (valor) {
       return numero(Math.round(valor));
     });
-    $("kpi-alto-detalhe").textContent = percentual(dados.taxa_alto) + " do total de alertas";
-    animarMetrica($("kpi-envio"), dados.taxa_envio, percentual);
-    $("kpi-envio-detalhe").textContent = detalheDaTaxaEnvio(dados);
-    const criticos = (dados.gargalos || []).length;
-    estado.gargalos = criticos;
-    animarMetrica($("kpi-criticos"), criticos, function (valor) {
-      return numero(Math.round(valor));
-    });
-    $("kpi-criticos-detalhe").textContent =
-      "acima da tolerância de " + percentual(dados.limiar);
+    $("kpi-alto-detalhe").textContent =
+      percentual(dados.periodo_taxa_alto) +
+      " no período · " +
+      numero(dados.total_alto) +
+      " total";
+    // Sem alertas no período não existe taxa: o indicador fica sem valor em
+    // vez de exibir 0%, que seria lido como "ninguém enviou".
+    if (totalPeriodo > 0) {
+      animarMetrica($("kpi-envio"), dados.periodo_taxa_envio, percentual);
+      $("kpi-envio-detalhe").textContent = detalheDaTaxaEnvio(dados);
+    } else {
+      $("kpi-envio").textContent = "—";
+      $("kpi-envio-detalhe").textContent = "sem alertas no período";
+    }
+    // Os departamentos acima da tolerância continuam sendo calculados (o
+    // texto de ajuda da tabela usa a contagem), mas não ocupam mais um cartão
+    // superior: a informação já está na tabela por departamento.
+    estado.gargalos = (dados.gargalos || []).length;
 
-    const periodo = dados.periodo || estado.periodoGrafico;
     $("grafico-periodo").textContent = "Alertas por dia · últimos " + periodo + " dias";
     desenharGrafico(dados.evolucao, periodo);
 
-    desenharVazamentos(dados.vazamentos || {});
+    desenharCancelamentos(dados.cancelamentos || {});
     desenharMapaCalor(dados.por_departamento || []);
-    desenharEnvioSemana(dados.por_semana || [], dados.limiar);
+    estado.resumoDados = dados;
+    desenharEnvioSemana(dados.por_semana || []);
     desenharOrigem(dados.por_origem || {});
     desenharLetramento(dados);
     desenharUltimos(dados.ultimos);
@@ -554,7 +851,7 @@ function desenharGrafico(evolucao, periodo) {
   const ns = "http://www.w3.org/2000/svg";
   const linhaCor = variavelCss(container, "--linha", "#e0ded8");
   const textoCor = variavelCss(container, "--cinza-claro", "#8a8a84");
-  const baixoCor = variavelCss(container, "--baixo", "#01986d");
+  const baixoCor = variavelCss(container, "--baixo", "#0aa77f");
   const medioCor = variavelCss(container, "--medio", "#e5a13d");
   const altoCor = variavelCss(container, "--alto", "#d94b58");
   const baseY = margem.topo + areaAltura;
@@ -608,6 +905,13 @@ function desenharGrafico(evolucao, periodo) {
     tooltip.style.top = y + "px";
   }
 
+  // Nenhum valor fica escrito sobre as barras: o total e a divisão por risco
+  // aparecem só no hover (ou no foco pelo teclado).
+
+  // Faixa clara atrás do dia sob o cursor: ajuda a separar barras vizinhas.
+  const bandas = document.createElementNS(ns, "g");
+  svg.appendChild(bandas);
+
   const intervaloRotulos = Math.max(1, Math.ceil(dias.length / 7));
   dias.forEach(function (dia, indice) {
     const centro = margem.esquerda + passo * indice + passo / 2;
@@ -618,6 +922,17 @@ function desenharGrafico(evolucao, periodo) {
       { valor: Number(dia.alto) || 0, cor: altoCor },
     ];
     let acumulado = 0;
+
+    const banda = document.createElementNS(ns, "rect");
+    banda.setAttribute("x", centro - passo / 2);
+    banda.setAttribute("y", margem.topo);
+    banda.setAttribute("width", Math.max(passo, 4));
+    banda.setAttribute("height", areaAltura);
+    banda.setAttribute("rx", "2");
+    banda.style.fill = linhaCor;
+    banda.style.opacity = "0";
+    banda.style.pointerEvents = "none";
+    bandas.appendChild(banda);
 
     segmentos.forEach(function (segmento) {
       if (!segmento.valor) return;
@@ -634,19 +949,6 @@ function desenharGrafico(evolucao, periodo) {
       acumulado += segmento.valor;
     });
 
-    // O total do dia fica escrito acima da barra quando há espaço para isso.
-    if ((Number(dia.total) || 0) > 0 && passo >= 22) {
-      const rotuloTotal = document.createElementNS(ns, "text");
-      rotuloTotal.setAttribute("x", centro);
-      rotuloTotal.setAttribute("y", baseY - (Number(dia.total) / topoValor) * areaAltura - 6);
-      rotuloTotal.setAttribute("text-anchor", "middle");
-      rotuloTotal.setAttribute("font-size", "10");
-      rotuloTotal.style.fill = textoCor;
-      rotuloTotal.setAttribute("font-family", "Consolas, monospace");
-      rotuloTotal.textContent = String(dia.total);
-      grupo.appendChild(rotuloTotal);
-    }
-
     const areaClique = document.createElementNS(ns, "rect");
     areaClique.setAttribute("x", centro - passo / 2);
     areaClique.setAttribute("y", margem.topo);
@@ -654,23 +956,74 @@ function desenharGrafico(evolucao, periodo) {
     areaClique.setAttribute("height", areaAltura);
     areaClique.setAttribute("fill", "transparent");
     areaClique.style.cursor = "default";
-    areaClique.addEventListener("mouseenter", function (evento) {
-      tooltip.textContent =
-        diaCurto(dia.data) +
-        "\n" +
+    areaClique.style.outline = "none";
+    areaClique.setAttribute("tabindex", "0");
+    areaClique.setAttribute(
+      "aria-label",
+      diaCurto(dia.data) +
+        ": " +
         plural(dia.total, "alerta", "alertas") +
-        "\n" +
-        "Alto " +
+        ". Alto " +
         (dia.alto || 0) +
-        " · Médio " +
+        ", médio " +
         (dia.medio || 0) +
-        " · Baixo " +
-        (dia.baixo || 0);
+        ", baixo " +
+        (dia.baixo || 0) +
+        ".",
+    );
+
+    function detalhar(alvo) {
+      limpar(alvo);
+      const data = criar("strong");
+      data.textContent = diaCurto(dia.data);
+      alvo.appendChild(data);
+      const resumo = criar("span", "grafico-tooltip-total");
+      resumo.textContent = plural(dia.total, "alerta", "alertas");
+      alvo.appendChild(resumo);
+      [
+        { rotulo: "Alto", valor: Number(dia.alto) || 0, cor: altoCor },
+        { rotulo: "Médio", valor: Number(dia.medio) || 0, cor: medioCor },
+        { rotulo: "Baixo", valor: Number(dia.baixo) || 0, cor: baixoCor },
+      ].forEach(function (item) {
+        const linha = criar("span", "grafico-tooltip-linha");
+        const marca = criar("i");
+        marca.style.background = item.cor;
+        linha.appendChild(marca);
+        linha.appendChild(document.createTextNode(item.rotulo));
+        const valor = criar("b");
+        valor.textContent = String(item.valor);
+        linha.appendChild(valor);
+        alvo.appendChild(linha);
+      });
+    }
+
+    function posicionarNaBarra() {
+      const caixa = container.getBoundingClientRect();
+      const escala = svg.getBoundingClientRect().width / largura || 1;
+      const topoBarra = baseY - ((Number(dia.total) || 0) / topoValor) * areaAltura;
+      tooltip.style.left = Math.max(70, Math.min(caixa.width - 70, centro * escala)) + "px";
+      tooltip.style.top = Math.max(58, topoBarra * escala) + "px";
+    }
+
+    areaClique.addEventListener("mouseenter", function (evento) {
+      detalhar(tooltip);
+      banda.style.opacity = "0.55";
       tooltip.hidden = false;
       posicionarTooltip(evento);
     });
     areaClique.addEventListener("mousemove", posicionarTooltip);
     areaClique.addEventListener("mouseleave", function () {
+      banda.style.opacity = "0";
+      tooltip.hidden = true;
+    });
+    areaClique.addEventListener("focus", function () {
+      detalhar(tooltip);
+      banda.style.opacity = "0.55";
+      posicionarNaBarra();
+      tooltip.hidden = false;
+    });
+    areaClique.addEventListener("blur", function () {
+      banda.style.opacity = "0";
       tooltip.hidden = true;
     });
     grupo.appendChild(areaClique);
@@ -687,10 +1040,8 @@ function desenharGrafico(evolucao, periodo) {
       grupo.appendChild(rotulo);
     }
 
-    const titulo = document.createElementNS(ns, "title");
-    titulo.textContent =
-      diaCurto(dia.data) + ": " + plural(dia.total, "alerta", "alertas");
-    grupo.appendChild(titulo);
+    // Sem <title> nativo: ele abria um balão do navegador junto do cartão de
+    // detalhes. A leitura por teclado usa o aria-label da área do dia.
     svg.appendChild(grupo);
   });
 
@@ -712,8 +1063,8 @@ function desenharGrafico(evolucao, periodo) {
   container.appendChild(legenda);
 }
 
-function desenharVazamentos(dados) {
-  const container = $("grafico-vazamentos");
+function desenharCancelamentos(dados) {
+  const container = $("grafico-cancelamentos");
   limpar(container);
 
   const niveis = Array.isArray(dados.por_nivel) ? dados.por_nivel : [];
@@ -725,64 +1076,74 @@ function desenharVazamentos(dados) {
       criar(
         "p",
         "grafico-vazio",
-        "Nenhum alerta de risco alto ou médio no período. Os vazamentos evitados aparecem aqui após as primeiras detecções.",
+        "Nenhum alerta de risco médio ou alto com decisão registrada no período. Os cancelamentos aparecem aqui após as primeiras detecções.",
       ),
     );
     return;
   }
 
-  const destaque = criar("div", "vazamento-destaque");
-  destaque.appendChild(criar("strong", "vazamento-numero", numero(cancelados)));
-  const taxa = criar("span", "vazamento-porcentagem", percentual(dados.taxa_cancelamento));
-  taxa.title =
-    "Percentual dos " +
-    plural(total, "alerta de risco alto ou médio", "alertas de risco alto ou médio") +
-    " cancelados no período";
-  destaque.appendChild(taxa);
-  destaque.setAttribute("aria-label", "Vazamentos evitados: " + numero(cancelados) + ", " + percentual(dados.taxa_cancelamento));
+  // O destaque é a taxa consolidada — ponderada pela quantidade de alertas de
+  // cada nível, e não a média simples dos percentuais. Verde quando a maioria
+  // dos alertas foi cancelada (acima de 50%) e vermelho quando a maioria
+  // seguiu adiante mesmo após o aviso.
+  const taxa = Number(dados.taxa_cancelamento) || 0;
+  const destaque = criar("div", "cancelamento-destaque");
+  const valor = criar("strong", "cancelamento-numero", percentual(dados.taxa_cancelamento));
+  valor.style.color = taxa >= 50
+    ? variavelCss(container, "--marca", "#0aa77f")
+    : variavelCss(container, "--alto", "#d94b58");
+  destaque.appendChild(valor);
+  destaque.setAttribute(
+    "aria-label",
+    "Taxa de cancelamento após alertas: " +
+      percentual(dados.taxa_cancelamento) +
+      ", " +
+      numero(cancelados) +
+      " de " +
+      plural(total, "alerta", "alertas") +
+      " de risco médio e alto",
+  );
   container.appendChild(destaque);
 
-  const corEvitado = variavelCss(container, "--marca", "#01986d");
-  const corEnviado = variavelCss(container, "--alto", "#d94b58");
+  const corCancelou = variavelCss(container, "--marca", "#0aa77f");
+  const corEnviou = variavelCss(container, "--alto", "#d94b58");
 
   niveis.forEach(function (item) {
-    const linha = criar("div", "vazamento-item");
-    const topo = criar("div", "vazamento-topo");
-    topo.appendChild(criar("span", "vazamento-rotulo", ROTULO_NIVEL[item.nivel] || item.nivel));
+    const linha = criar("div", "cancelamento-item");
+    const topo = criar("div", "cancelamento-topo");
+    topo.appendChild(criar("span", "cancelamento-rotulo", ROTULO_NIVEL[item.nivel] || item.nivel));
     topo.appendChild(
       criar(
         "strong",
-        "vazamento-valor",
-        numero(item.cancelou) +
-          " de " +
-          numero(item.total) +
-          " · " +
-          percentual(item.taxa_cancelamento),
+        "cancelamento-valor",
+        numero(item.cancelou) + " de " + numero(item.total) + " · " + percentual(item.taxa_cancelamento),
       ),
     );
     linha.appendChild(topo);
 
-    const trilho = criar("div", "vazamento-trilho");
+    const trilho = criar("div", "cancelamento-trilho");
     trilho.setAttribute("role", "img");
     trilho.setAttribute(
       "aria-label",
       (ROTULO_NIVEL[item.nivel] || item.nivel) +
         ": " +
         plural(item.cancelou, "cancelamento", "cancelamentos") +
-        " de " +
+        " e " +
+        plural(item.enviou, "envio", "envios") +
+        " em " +
         plural(item.total, "alerta", "alertas"),
     );
     if (item.cancelou) {
-      const evitado = criar("span", "vazamento-segmento");
-      evitado.style.width = ((item.cancelou / item.total) * 100).toFixed(1) + "%";
-      evitado.style.background = corEvitado;
-      trilho.appendChild(evitado);
+      const cancelou = criar("span", "cancelamento-segmento");
+      cancelou.style.width = ((item.cancelou / item.total) * 100).toFixed(1) + "%";
+      cancelou.style.background = corCancelou;
+      trilho.appendChild(cancelou);
     }
     if (item.enviou) {
-      const enviado = criar("span", "vazamento-segmento");
-      enviado.style.width = ((item.enviou / item.total) * 100).toFixed(1) + "%";
-      enviado.style.background = corEnviado;
-      trilho.appendChild(enviado);
+      const enviou = criar("span", "cancelamento-segmento");
+      enviou.style.width = ((item.enviou / item.total) * 100).toFixed(1) + "%";
+      enviou.style.background = corEnviou;
+      trilho.appendChild(enviou);
     }
     linha.appendChild(trilho);
     container.appendChild(linha);
@@ -790,8 +1151,8 @@ function desenharVazamentos(dados) {
 
   const legenda = criar("div", "legenda-grafico");
   [
-    { rotulo: "Cancelado (evitado)", cor: corEvitado },
-    { rotulo: "Enviado", cor: corEnviado },
+    { rotulo: "Cancelou após o alerta", cor: corCancelou },
+    { rotulo: "Enviou mesmo assim", cor: corEnviou },
   ].forEach(function (item) {
     const marca = criar("span");
     const quadrado = criar("i");
@@ -877,11 +1238,14 @@ function desenharMapaCalor(departamentos) {
   container.appendChild(tabela);
 }
 
-function desenharEnvioSemana(semanas, limiar) {
+function rotuloDia(iso) {
+  const partes = String(iso || "").split("-");
+  return partes.length === 3 ? partes[2] + "/" + partes[1] : "";
+}
+
+function desenharEnvioSemana(semanas) {
   const container = $("grafico-envio-semana");
   limpar(container);
-
-  const limite = Number(limiar) || 0;
 
   const dados = Array.isArray(semanas) ? semanas : [];
   const temDados = dados.some(function (semana) {
@@ -906,18 +1270,14 @@ function desenharEnvioSemana(semanas, limiar) {
   const areaAltura = altura - margem.topo - margem.baixo;
   const baseY = margem.topo + areaAltura;
   const passo = areaLargura / Math.max(dados.length - 1, 1);
-  const corLinha = variavelCss(container, "--marca", "#01986d");
+  const corLinha = variavelCss(container, "--marca", "#0aa77f");
   const corTexto = variavelCss(container, "--cinza-claro", "#8a8a84");
   const corGrade = variavelCss(container, "--linha", "#e0ded8");
-  const corAlto = variavelCss(container, "--alto", "#d94b58");
 
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("viewBox", "0 0 " + largura + " " + altura);
   svg.setAttribute("role", "img");
-  svg.setAttribute(
-    "aria-label",
-    "Taxa de envios depois do aviso, por semana, com limite de " + percentual(limite),
-  );
+  svg.setAttribute("aria-label", "Taxa de envios depois do aviso, por semana");
 
   [0, 25, 50, 75, 100].forEach(function (valor) {
     const y = baseY - (valor / 100) * areaAltura;
@@ -941,43 +1301,53 @@ function desenharEnvioSemana(semanas, limiar) {
     svg.appendChild(rotulo);
   });
 
-  const yLimite = baseY - (Math.min(Math.max(limite, 0), 100) / 100) * areaAltura;
-  const linhaLimite = document.createElementNS(ns, "line");
-  linhaLimite.setAttribute("x1", margem.esquerda);
-  linhaLimite.setAttribute("x2", largura - margem.direita);
-  linhaLimite.setAttribute("y1", yLimite);
-  linhaLimite.setAttribute("y2", yLimite);
-  linhaLimite.setAttribute("stroke-dasharray", "4 4");
-  linhaLimite.style.stroke = corAlto;
-  linhaLimite.style.opacity = "0.55";
-  svg.appendChild(linhaLimite);
-
+  // Semana sem alertas não tem taxa de envio: fica fora da linha em vez de
+  // aparecer como 0%. Só as semanas com registros entram nos pontos.
   const pontos = dados.map(function (semana, indice) {
+    if (!(Number(semana.total) > 0)) return null;
     return {
       x: margem.esquerda + passo * indice,
       y: baseY - ((Number(semana.taxa_envio) || 0) / 100) * areaAltura,
       semana: semana,
     };
   });
+  const observados = pontos.filter(Boolean);
 
-  const caminho = document.createElementNS(ns, "polyline");
-  caminho.setAttribute(
-    "points",
-    pontos
-      .map(function (ponto) {
-        return ponto.x.toFixed(1) + "," + ponto.y.toFixed(1);
-      })
-      .join(" "),
-  );
-  caminho.setAttribute("fill", "none");
-  caminho.setAttribute("stroke-width", "2");
-  caminho.setAttribute("stroke-linecap", "round");
-  caminho.setAttribute("stroke-linejoin", "round");
-  caminho.style.stroke = corLinha;
-  svg.appendChild(caminho);
+  // O caminho é desenhado em trechos contínuos: uma semana sem registros
+  // interrompe a linha em vez de criar um ponto em zero.
+  const trechos = [];
+  let trecho = [];
+  pontos.forEach(function (ponto) {
+    if (ponto) {
+      trecho.push(ponto);
+      return;
+    }
+    if (trecho.length) trechos.push(trecho);
+    trecho = [];
+  });
+  if (trecho.length) trechos.push(trecho);
+
+  trechos.forEach(function (segmento) {
+    if (segmento.length < 2) return;
+    const caminho = document.createElementNS(ns, "polyline");
+    caminho.setAttribute(
+      "points",
+      segmento
+        .map(function (ponto) {
+          return ponto.x.toFixed(1) + "," + ponto.y.toFixed(1);
+        })
+        .join(" "),
+    );
+    caminho.setAttribute("fill", "none");
+    caminho.setAttribute("stroke-width", "2");
+    caminho.setAttribute("stroke-linecap", "round");
+    caminho.setAttribute("stroke-linejoin", "round");
+    caminho.style.stroke = corLinha;
+    svg.appendChild(caminho);
+  });
 
   const corSuperficie = variavelCss(container, "--superficie", "#ffffff");
-  pontos.forEach(function (ponto) {
+  observados.forEach(function (ponto) {
     const circulo = document.createElementNS(ns, "circle");
     circulo.setAttribute("cx", ponto.x);
     circulo.setAttribute("cy", ponto.y);
@@ -986,27 +1356,32 @@ function desenharEnvioSemana(semanas, limiar) {
     circulo.style.fill = corLinha;
     circulo.style.stroke = corSuperficie;
     const titulo = document.createElementNS(ns, "title");
+    const inicio = rotuloDia(ponto.semana.inicio);
+    const fim = rotuloDia(ponto.semana.fim);
     titulo.textContent =
-      ponto.semana.rotulo +
-      ": " +
+      (inicio && fim ? inicio + " a " + fim + ": " : "") +
       percentual(ponto.semana.taxa_envio) +
       " · " +
       plural(ponto.semana.total, "alerta", "alertas");
     circulo.appendChild(titulo);
     svg.appendChild(circulo);
+  });
 
+  // Os rótulos das semanas continuam na base, mesmo nas sem registros.
+  pontos.forEach(function (ponto, indice) {
     const rotulo = document.createElementNS(ns, "text");
-    rotulo.setAttribute("x", ponto.x);
+    rotulo.setAttribute("x", margem.esquerda + passo * indice);
     rotulo.setAttribute("y", altura - 10);
     rotulo.setAttribute("text-anchor", "middle");
     rotulo.setAttribute("font-size", "9");
     rotulo.setAttribute("font-family", "Consolas, monospace");
     rotulo.style.fill = corTexto;
-    rotulo.textContent = ponto.semana.rotulo;
+    rotulo.textContent = rotuloDia(dados[indice].inicio) || dados[indice].rotulo;
     svg.appendChild(rotulo);
   });
 
-  const ultimo = pontos[pontos.length - 1];
+  const ultimo = observados[observados.length - 1];
+  if (!ultimo) return;
   const rotuloUltimo = document.createElementNS(ns, "text");
   rotuloUltimo.setAttribute("x", Math.min(ultimo.x + 8, largura - 4));
   rotuloUltimo.setAttribute("y", ultimo.y + 3);
@@ -1046,7 +1421,6 @@ function desenharOrigem(porOrigem) {
     return;
   }
 
-  const base = variavelCss(container, "--marca", "#01986d");
   const maximo = Math.max.apply(
     null,
     [1].concat(itens.map(function (item) { return item.valor; })),
@@ -1062,12 +1436,11 @@ function desenharOrigem(porOrigem) {
     const trilho = criar("div", "origem-trilho");
     const preenchimento = criar("span", "origem-preenchimento");
     preenchimento.style.width = ((item.valor / maximo) * 100).toFixed(1) + "%";
-    preenchimento.style.background =
-      "color-mix(in srgb, " +
-      base +
-      " " +
-      Math.round(28 + (item.valor / maximo) * 67) +
-      "%, var(--superficie-2))";
+    preenchimento.style.background = preenchimentoBarra(
+      container,
+      item.valor / maximo,
+      "--marca",
+    );
     trilho.appendChild(preenchimento);
     linha.appendChild(trilho);
 
@@ -1076,6 +1449,14 @@ function desenharOrigem(porOrigem) {
     );
     container.appendChild(linha);
   });
+}
+
+// Intensidade do preenchimento das barras horizontais de "Origem do conteúdo",
+// do mais suave ao mais sólido conforme o percentual cresce.
+function preenchimentoBarra(container, fracao, token) {
+  const base = variavelCss(container, token || "--envio", "#55524d");
+  const intensidade = Math.round(28 + Math.max(0, Math.min(1, fracao)) * 67);
+  return "color-mix(in srgb, " + base + " " + intensidade + "%, var(--superficie-2))";
 }
 
 function desenharLetramento(dados) {
@@ -1105,7 +1486,8 @@ function desenharLetramento(dados) {
     const barra = criar("div", "barra-envio");
     const trilho = criar("span", "trilho");
     const enviado = criar("span", "enviado");
-    enviado.style.width = item.taxa_envio + "%";
+    const taxa = Math.max(0, Math.min(100, Number(item.taxa_envio) || 0));
+    enviado.style.width = taxa + "%";
     trilho.appendChild(enviado);
     barra.appendChild(trilho);
     barra.appendChild(criar("span", "percentual", percentual(item.taxa_envio)));
@@ -1175,35 +1557,6 @@ async function carregarAreas() {
   }
   estado.areas = await api("/api/admin/areas");
   renderizarAreas();
-  preencherSelectAreas();
-}
-
-function preencherSelectAreas() {
-  const select = $("regra-area");
-  const valorAtual = select.value;
-  limpar(select);
-  estado.areas.forEach(function (area) {
-    const opcao = criar("option", "", area.nome);
-    opcao.value = String(area.id);
-    select.appendChild(opcao);
-  });
-  if (valorAtual && estado.areas.some(function (area) { return String(area.id) === valorAtual; })) {
-    select.value = valorAtual;
-  }
-
-  const filtro = $("filtro-area-regras");
-  if (!filtro) return;
-  const filtroAtual = filtro.value;
-  limpar(filtro);
-  const todas = criar("option", "", "Todos os departamentos");
-  todas.value = "";
-  filtro.appendChild(todas);
-  estado.areas.forEach(function (area) {
-    const opcao = criar("option", "", area.nome);
-    opcao.value = String(area.id);
-    filtro.appendChild(opcao);
-  });
-  filtro.value = filtroAtual;
 }
 
 function renderizarAreas() {
@@ -1214,7 +1567,7 @@ function renderizarAreas() {
     estadoVazio(
       lista,
       "Nenhum departamento cadastrado",
-      "Crie um departamento para organizar as regras e comparar o risco entre as áreas.",
+      "Crie um departamento para identificar os colaboradores na extensão e comparar o risco entre as áreas.",
       "li",
     );
     return;
@@ -1227,45 +1580,13 @@ function renderizarAreas() {
     bloco.appendChild(criar("h3", "", area.nome));
     bloco.appendChild(criar("p", "", area.descricao || "Sem descrição cadastrada."));
 
-    const regrasDaArea = estado.regras.filter(function (regra) {
-      return Number(regra.area_id) === Number(area.id);
-    });
-    const alternar = criar(
-      "button",
-      "area-contagem",
-      plural(area.total_regras, "regra cadastrada", "regras cadastradas") +
-        " · " +
-        plural(area.total_ativas, "ativa", "ativas"),
+    bloco.appendChild(
+      criar(
+        "p",
+        "micro",
+        plural(area.total_alertas || 0, "alerta registrado", "alertas registrados"),
+      ),
     );
-    alternar.type = "button";
-    alternar.setAttribute("aria-expanded", "false");
-    alternar.setAttribute("aria-controls", "regras-area-" + area.id);
-    bloco.appendChild(alternar);
-
-    const detalhe = criar("div", "area-regras");
-    detalhe.id = "regras-area-" + area.id;
-    detalhe.hidden = true;
-    if (!regrasDaArea.length) {
-      detalhe.appendChild(criar("p", "micro", "Nenhuma regra neste departamento."));
-    } else {
-      const listaRegras = criar("ul", "area-regras-lista");
-      regrasDaArea.forEach(function (regra) {
-        const linha = criar("li");
-        linha.appendChild(criar("span", "area-regra-nome", regra.nome));
-        const situacao = criar("span", "badge " + (regra.ativo ? "status-ok" : "status-neutro"), regra.ativo ? "Ativa" : "Inativa");
-        linha.appendChild(situacao);
-        linha.appendChild(badge(regra.risco));
-        listaRegras.appendChild(linha);
-      });
-      detalhe.appendChild(listaRegras);
-    }
-    alternar.addEventListener("click", function () {
-      const aberto = !detalhe.hidden;
-      detalhe.hidden = aberto;
-      alternar.setAttribute("aria-expanded", String(!aberto));
-      alternar.classList.toggle("aberta", !aberto);
-    });
-    bloco.appendChild(detalhe);
     item.appendChild(bloco);
 
     const acoes = criar("div", "area-acoes");
@@ -1279,16 +1600,13 @@ function renderizarAreas() {
     excluir.addEventListener("click", function () {
       confirmar(
         "Excluir departamento?",
-        'O departamento "' + area.nome + '" e suas ' + plural(area.total_regras, "regra", "regras") +
-          " serão excluídos. Os alertas históricos permanecem.",
+        'O departamento "' + area.nome + '" será excluído. As regras continuam ativas e os alertas históricos permanecem.', 
         "Excluir departamento",
         async function () {
           try {
             const resposta = await api("/api/admin/areas/" + area.id, { method: "DELETE" });
             avisar(
-              "Departamento excluído. " +
-                plural(resposta.regras_removidas, "regra excluída", "regras excluídas") +
-                ".",
+              "Departamento excluído. As regras continuam ativas e os alertas históricos foram mantidos.",
             );
             await carregarAreas();
             await carregarRegras();
@@ -1324,15 +1642,15 @@ function renderizarRegras() {
   limpar(corpo);
 
   const termo = normalizar($("busca-regras").value.trim());
-  const areaFiltro = $("filtro-area-regras").value;
+  const categoriaFiltro = $("filtro-categoria-regras").value;
   const statusFiltro = $("filtro-status-regras").value;
   const filtradas = estado.regras.filter(function (regra) {
-    if (areaFiltro && String(regra.area_id) !== areaFiltro) return false;
+    if (categoriaFiltro && regra.categoria !== categoriaFiltro) return false;
     if (statusFiltro === "ativas" && !regra.ativo) return false;
     if (statusFiltro === "inativas" && regra.ativo) return false;
     if (!termo) return true;
     return normalizar(
-      [regra.nome, regra.area, regra.padrao, rotuloTipo(regra.tipo), ROTULO_NIVEL[regra.risco]].join(" "),
+      [regra.nome, regra.categoria_nome, regra.padrao, rotuloTipo(regra.tipo), ROTULO_NIVEL[regra.risco]].join(" "),
     ).indexOf(termo) >= 0;
   });
 
@@ -1346,13 +1664,13 @@ function renderizarRegras() {
     );
 
   if (!filtradas.length) {
-    const filtrando = Boolean(termo || areaFiltro || statusFiltro);
+    const filtrando = Boolean(termo || categoriaFiltro || statusFiltro);
     estadoVazioTabela(
       corpo,
       6,
       filtrando ? "Nenhuma regra encontrada" : "Nenhuma regra de detecção",
       filtrando
-        ? "Ajuste a busca ou os filtros de departamento e situação."
+        ? "Ajuste a busca ou os filtros de categoria e situação."
         : "Crie a primeira regra para que a extensão identifique dados sensíveis antes do envio.",
     );
     return;
@@ -1364,9 +1682,19 @@ function renderizarRegras() {
     const nome = criar("td");
     nome.appendChild(criar("span", "", regra.nome));
     nome.appendChild(criar("code", "", regra.padrao));
+    if (regra.validacao_adicional) {
+      const validacao = criar(
+        "span",
+        "nota-validacao",
+        "Validação adicional: " + regra.validacao_adicional + ".",
+      );
+      validacao.title =
+        "A extensão combina o padrão configurado com esta checagem antes de gerar o alerta.";
+      nome.appendChild(validacao);
+    }
     linha.appendChild(nome);
 
-    linha.appendChild(criar("td", "", regra.area));
+    linha.appendChild(criar("td", "", regra.categoria_nome || "—"));
     linha.appendChild(criar("td", "", rotuloTipo(regra.tipo)));
 
     const risco = criar("td");
@@ -1434,7 +1762,7 @@ async function atualizarAtivo(regra, ativo, checkbox) {
     await api("/api/admin/regras/" + regra.id, {
       method: "PUT",
       body: JSON.stringify({
-        area_id: regra.area_id,
+        categoria: regra.categoria,
         nome: regra.nome,
         tipo: regra.tipo,
         padrao: regra.padrao,
@@ -1452,25 +1780,33 @@ async function atualizarAtivo(regra, ativo, checkbox) {
   }
 }
 
+// Regra aberta no diálogo. O status (ativa/inativa) é alterado pelo interruptor
+// da lista e não pelo formulário, então a edição preserva o valor atual.
+let regraEmEdicao = null;
+
 function abrirRegra(regra) {
+  regraEmEdicao = regra || null;
   $("titulo-regra").textContent = regra ? "Editar regra" : "Nova regra";
   $("regra-id").value = regra ? regra.id : "";
   $("regra-nome").value = regra ? regra.nome : "";
   $("regra-tipo").value = regra ? regra.tipo : "palavra-chave";
   $("regra-padrao").value = regra ? regra.padrao : "";
   $("regra-risco").value = regra ? regra.risco : "medio";
-  $("regra-ativa").checked = regra ? regra.ativo : true;
+  $("regra-categoria").value = regra && regra.categoria ? regra.categoria : $("regra-categoria").options[0].value;
   $("regra-teste").value = "";
   $("resultado-teste").textContent = "";
   $("resultado-teste").className = "resultado";
 
-  if (regra) {
-    $("regra-area").value = String(regra.area_id);
-  } else if (estado.areas.length) {
-    $("regra-area").value = String(estado.areas[0].id);
-  }
-
   $("dialogo-regra").showModal();
+}
+
+function anotarValidacaoAdicional(resultado) {
+  if (regraEmEdicao && regraEmEdicao.validacao_adicional) {
+    resultado.textContent +=
+      " A extensão exige validação adicional (" +
+      regraEmEdicao.validacao_adicional +
+      ") antes de gerar o alerta.";
+  }
 }
 
 function testarRegra() {
@@ -1507,6 +1843,7 @@ function testarRegra() {
           " no texto de exemplo."
         : "Nenhuma correspondência no texto de exemplo.";
     resultado.className = "resultado " + (total > 0 ? "ok" : "erro");
+    anotarValidacaoAdicional(resultado);
     return;
   }
 
@@ -1528,18 +1865,19 @@ function testarRegra() {
         " no texto de exemplo."
       : "Nenhuma correspondência no texto de exemplo.";
   resultado.className = "resultado " + (total > 0 ? "ok" : "erro");
+  anotarValidacaoAdicional(resultado);
 }
 
 async function salvarRegra(evento) {
   evento.preventDefault();
   const id = $("regra-id").value;
   const dados = {
-    area_id: Number($("regra-area").value),
+    categoria: $("regra-categoria").value,
     nome: $("regra-nome").value,
     tipo: $("regra-tipo").value,
     padrao: $("regra-padrao").value,
     risco: $("regra-risco").value,
-    ativo: $("regra-ativa").checked,
+    ativo: id ? Boolean(regraEmEdicao && regraEmEdicao.ativo) : true,
   };
 
   try {
@@ -1709,13 +2047,20 @@ async function popularFiltroDepartamento() {
   });
 
   select.value = atual && (atual === "todos" || nomes.indexOf(atual) >= 0) ? atual : "todos";
+
+  if (departamentoPendente) {
+    const retido = departamentoPendente;
+    departamentoPendente = "";
+    if (nomes.indexOf(retido) >= 0) select.value = retido;
+  }
 }
 
 function lerFiltros() {
+  const select = $("filtro-departamento");
   estado.filtros = {
     de: $("filtro-de").value,
     ate: $("filtro-ate").value,
-    departamento: $("filtro-departamento").value,
+    departamento: select.value || departamentoPendente || "todos",
     nivel: $("filtro-nivel").value,
   };
   salvarFiltros();
@@ -1729,12 +2074,22 @@ function salvarFiltros() {
   }
 }
 
+// O select de departamento só ganha opções quando a lista de áreas chega. Até
+// lá o valor salvo fica retido, para ser aplicado sem uma consulta extra.
+let departamentoPendente = "";
+
 function restaurarFiltros() {
+  departamentoPendente = "";
   try {
     const salvo = JSON.parse(sessionStorage.getItem(CHAVE_FILTROS_ALERTAS) || "{}");
     if (salvo.de) $("filtro-de").value = salvo.de;
     if (salvo.ate) $("filtro-ate").value = salvo.ate;
-    if (salvo.departamento) $("filtro-departamento").value = salvo.departamento;
+    if (salvo.departamento) {
+      $("filtro-departamento").value = salvo.departamento;
+      if ($("filtro-departamento").value !== salvo.departamento) {
+        departamentoPendente = salvo.departamento;
+      }
+    }
     if (salvo.nivel) $("filtro-nivel").value = salvo.nivel;
   } catch (erro) {
     /* critérios padrão */
@@ -1772,8 +2127,8 @@ async function carregarAlertas(pagina) {
   estado.totalPaginas = dados.total_paginas;
 
   const filtrosExportacao = parametrosFiltros().toString();
-  if ($("exportar-csv")) $("exportar-csv").href = "/api/admin/exportar.csv?" + filtrosExportacao;
-  if ($("exportar-pdf")) $("exportar-pdf").href = "/api/admin/exportar.pdf?" + filtrosExportacao;
+  if ($("exportar-csv")) $("exportar-csv").href = urlApi("/api/admin/exportar.csv?") + filtrosExportacao;
+  if ($("exportar-pdf")) $("exportar-pdf").href = urlApi("/api/admin/exportar.pdf?") + filtrosExportacao;
   $("resumo-listagem").textContent =
     plural(dados.total, "alerta", "alertas") +
     " · página " +
@@ -1913,7 +2268,7 @@ async function abrirDetalhe(id) {
         const linha = criar("li");
         const bloco = criar("span");
         bloco.appendChild(criar("span", "", item.tipo_detectado));
-        bloco.appendChild(criar("p", "meta", item.area || "—"));
+        // A regra é global: o detalhe mostra só a categoria identificada.
         linha.appendChild(bloco);
         linha.appendChild(badge(item.risco));
         lista.appendChild(linha);
@@ -1924,11 +2279,6 @@ async function abrirDetalhe(id) {
   } catch (erro) {
     tratarErro(erro);
   }
-}
-
-async function exportarFiltrosAtuais() {
-  lerFiltros();
-  window.location.href = "/api/admin/exportar.csv?" + parametrosFiltros().toString();
 }
 
 // ---------------------------------------------------------------------------
@@ -1971,9 +2321,7 @@ async function carregarDispositivos() {
       ? " · " + plural(removidos, "removido recentemente", "removidos recentemente")
       : "") +
     ".";
-  if ($("monitoramento-dispositivos")) {
-    $("monitoramento-dispositivos").textContent = numero(dados.total);
-  }
+  definirValorCarregado($("monitoramento-dispositivos"), numero(dados.total));
 
   corpo.setAttribute("aria-busy", "false");
   if (!estado.dispositivos.length) {
@@ -2096,7 +2444,9 @@ async function carregarAdmins() {
   corpo.setAttribute("aria-busy", "true");
   limpar(corpo);
 
-  $("novo-admin").hidden = !estado.euSuperadmin;
+  // Em demonstração as contas são ilustrativas: a criação é bloqueada no
+  // servidor, então o botão não aparece nem para o superadmin (admin.demo).
+  $("novo-admin").hidden = PAINEL_DEMO || !estado.euSuperadmin;
 
   if (!admins.length) {
     estadoVazioTabela(
@@ -2130,7 +2480,10 @@ async function carregarAdmins() {
 
     const acoes = criar("td", "direita");
     const grupoAcoes = criar("div", "acoes-tabela");
-    const podeTrocarSenha = admin.atual || (estado.euSuperadmin && !admin.superadmin);
+    // No modo demonstração as contas são ilustrativas: o servidor recusa
+    // criação, exclusão e troca de senha, então nenhuma dessas ações aparece.
+    const podeTrocarSenha =
+      !PAINEL_DEMO && (admin.atual || (estado.euSuperadmin && !admin.superadmin));
     if (podeTrocarSenha) {
       const senha = criar("button", "botao pequeno", "Trocar senha");
       senha.type = "button";
@@ -2138,7 +2491,7 @@ async function carregarAdmins() {
       grupoAcoes.appendChild(senha);
     }
 
-    if (estado.euSuperadmin && !admin.atual && !admin.superadmin) {
+    if (!PAINEL_DEMO && estado.euSuperadmin && !admin.atual && !admin.superadmin) {
       const excluir = criar("button", "botao pequeno perigo botao-icone");
       excluir.type = "button";
       aplicarLixeira(excluir, "Excluir administrador");
@@ -2275,11 +2628,6 @@ async function salvarAdmin(evento) {
   }
 }
 
-async function exportarPdfFiltrosAtuais() {
-  lerFiltros();
-  window.location.href = "/api/admin/exportar.pdf?" + parametrosFiltros().toString();
-}
-
 // ---------------------------------------------------------------------------
 // Monitoramento
 // ---------------------------------------------------------------------------
@@ -2341,8 +2689,10 @@ function atualizarEstadoMonitoramento() {
     ? document.querySelectorAll("#sites-monitorados .site-toggle:checked").length
     : 0;
   atualizarInterruptorMonitoramento();
-  $("monitoramento-chats-ativas").textContent = String(ativos);
-  $("monitoramento-chats-total").textContent = String(estado.sites.length);
+  definirValorCarregado($("monitoramento-chats-ativas"), String(ativos));
+  definirValorCarregado($("monitoramento-chats-total"), String(estado.sites.length));
+  const kpis = $("monitoramento-kpis");
+  if (kpis) kpis.setAttribute("aria-busy", "false");
 }
 
 function desenharSitesMonitorados(disponiveis, ativos) {
@@ -2566,12 +2916,16 @@ async function salvarPoliticaMonitoramento() {
 
 function ligarEventos() {
   document.querySelectorAll("[data-ir]").forEach(function (botao) {
-    botao.addEventListener("click", function () { irPara(botao.dataset.ir); });
+    botao.addEventListener("click", function () {
+      irPara(botao.dataset.ir).catch(tratarErro);
+    });
   });
 
-  if ($("alternar-tema")) {
-    $("alternar-tema").addEventListener("click", alternarTema);
-  }
+  document.querySelectorAll("[data-tema-opcao]").forEach(function (opcao) {
+    opcao.addEventListener("click", function () {
+      definirTema(opcao.dataset.temaOpcao);
+    });
+  });
 
   document.querySelectorAll("[data-periodo]").forEach(function (botao) {
     botao.addEventListener("click", function () {
@@ -2586,7 +2940,24 @@ function ligarEventos() {
   });
 
   $("atualizar-resumo").addEventListener("click", function () {
-    carregarResumo().catch(tratarErro);
+    const botao = $("atualizar-resumo");
+    marcarBotaoCarregando(botao, true);
+    carregarResumo()
+      .catch(tratarErro)
+      .finally(function () {
+        marcarBotaoCarregando(botao, false);
+      });
+  });
+
+  // Enquanto o valor muda, a tabela de departamentos acompanha na hora; o
+  // botão Aplicar continua sendo o que persiste a tolerância no servidor.
+  let temporizadorLimiar = null;
+  $("limiar").addEventListener("input", function () {
+    const campo = $("limiar");
+    clearTimeout(temporizadorLimiar);
+    temporizadorLimiar = setTimeout(function () {
+      aplicarToleranciaAoVivo(campo.value);
+    }, 90);
   });
 
   $("form-limiar").addEventListener("submit", async function (evento) {
@@ -2635,7 +3006,7 @@ function ligarEventos() {
   $("form-regra").addEventListener("submit", salvarRegra);
   $("testar-regra").addEventListener("click", testarRegra);
   $("busca-regras").addEventListener("input", renderizarRegras);
-  $("filtro-area-regras").addEventListener("change", renderizarRegras);
+  $("filtro-categoria-regras").addEventListener("change", renderizarRegras);
   $("filtro-status-regras").addEventListener("change", renderizarRegras);
 
   $("nova-area").addEventListener("click", function () { abrirArea(null); });
@@ -2679,16 +3050,28 @@ function ligarEventos() {
     });
   });
 
-  $("copiar-token").addEventListener("click", function () {
-    void copiarToken();
-  });
+  // No modo demonstração esses controles existem, mas ficam ocultos: nada
+  // sem fio com o sistema real é oferecido ao visitante.
+  if ($("copiar-token")) {
+    $("copiar-token").addEventListener("click", function () {
+      void copiarToken();
+    });
+  }
 
-  $("renovar-token").addEventListener("click", function () {
-    void confirmarRenovacaoToken();
-  });
+  if ($("renovar-token")) {
+    $("renovar-token").addEventListener("click", function () {
+      void confirmarRenovacaoToken();
+    });
+  }
 
   $("atualizar-dispositivos").addEventListener("click", function () {
-    carregarDispositivos().catch(tratarErro);
+    const botao = $("atualizar-dispositivos");
+    marcarBotaoCarregando(botao, true);
+    carregarDispositivos()
+      .catch(tratarErro)
+      .finally(function () {
+        marcarBotaoCarregando(botao, false);
+      });
   });
 
   $("atualizar-atividades").addEventListener("click", function () {
@@ -2736,6 +3119,85 @@ function ligarEventos() {
   $("novo-admin").addEventListener("click", function () { abrirAdmin(null); });
   $("form-admin").addEventListener("submit", salvarAdmin);
 
+  // Exclusão por período: o botão abre o diálogo, as datas consultam a
+  // contagem e só então o botão de excluir é habilitado. Nada é apagado antes
+  // de o administrador ver o período e a quantidade afetada.
+  // A contagem fica guardada com as datas que a produziram: a confirmação
+  // final só usa um número que corresponde exatamente ao período na tela.
+  let contagemPeriodo = { de: "", ate: "", total: 0 };
+
+  function dataDoPeriodo(iso) {
+    const partes = String(iso).split("-");
+    return partes.length === 3 ? partes[2] + "/" + partes[1] + "/" + partes[0] : iso;
+  }
+
+  const abrirPeriodo = $("limpar-periodo");
+  if (abrirPeriodo) {
+    abrirPeriodo.addEventListener("click", function () {
+      $("periodo-de").value = "";
+      $("periodo-ate").value = "";
+      $("periodo-contagem").textContent = "";
+      $("periodo-confirmar").disabled = true;
+      contagemPeriodo = { de: "", ate: "", total: 0 };
+      $("dialogo-periodo").showModal();
+      $("periodo-de").focus();
+    });
+  }
+
+  async function atualizarContagemPeriodo() {
+    const de = $("periodo-de").value;
+    const ate = $("periodo-ate").value;
+    const contagem = $("periodo-contagem");
+    const confirmar = $("periodo-confirmar");
+    contagemPeriodo = { de: de, ate: ate, total: 0 };
+    if (!de || !ate) {
+      contagem.textContent = "";
+      confirmar.disabled = true;
+      return;
+    }
+    if (de > ate) {
+      contagem.textContent = "A data inicial não pode ser posterior à data final.";
+      confirmar.disabled = true;
+      return;
+    }
+    if (ate > hojeLocalISO() || de > hojeLocalISO()) {
+      contagem.textContent = "A data final não pode ser posterior a hoje.";
+      confirmar.disabled = true;
+      return;
+    }
+    contagem.textContent = "Contando alertas do período…";
+    confirmar.disabled = true;
+    try {
+      const resposta = await api(
+        "/api/admin/alertas/contagem?de=" +
+          encodeURIComponent(de) +
+          "&ate=" +
+          encodeURIComponent(ate),
+      );
+      const total = Number(resposta.total) || 0;
+      // Uma resposta antiga não pode habilitar a exclusão de outro período.
+      if ($("periodo-de").value !== de || $("periodo-ate").value !== ate) return;
+      contagemPeriodo = { de: de, ate: ate, total: total };
+      contagem.textContent =
+        total === 0
+          ? "Nenhum alerta encontrado nesse período. Nada será excluído."
+          : plural(total, "alerta será excluído", "alertas serão excluídos") + ".";
+      confirmar.disabled = total === 0;
+    } catch (erro) {
+      contagem.textContent = "Não foi possível contar os alertas do período.";
+      confirmar.disabled = true;
+      tratarErro(erro);
+    }
+  }
+
+  ["periodo-de", "periodo-ate"].forEach(function (id) {
+    const campo = $(id);
+    if (campo) {
+      campo.addEventListener("change", atualizarContagemPeriodo);
+      campo.addEventListener("input", atualizarContagemPeriodo);
+    }
+  });
+
   $("form-periodo").addEventListener("submit", async function (evento) {
     evento.preventDefault();
     const de = $("periodo-de").value;
@@ -2748,22 +3210,52 @@ function ligarEventos() {
       avisar("A data inicial não pode ser posterior à data final.");
       return;
     }
-
-    try {
-      const resposta = await api("/api/admin/alertas/limpar-periodo", {
-        method: "POST",
-        body: JSON.stringify({ de: de, ate: ate }),
-      });
-      $("dialogo-periodo").close();
-      avisar(
-        resposta.removidos === 0
-          ? "Nenhum alerta encontrado no período."
-          : plural(resposta.removidos, "alerta excluído", "alertas excluídos") + ".",
-      );
-      await carregarAlertas(1);
-    } catch (erro) {
-      tratarErro(erro);
+    if (ate > hojeLocalISO() || de > hojeLocalISO()) {
+      avisar("A data final não pode ser posterior a hoje.");
+      return;
     }
+    if ($("periodo-confirmar").disabled) return;
+
+    // Confirmação final: o período e a quantidade voltam à tela antes de
+    // qualquer exclusão definitiva.
+    if (contagemPeriodo.de !== de || contagemPeriodo.ate !== ate) {
+      await atualizarContagemPeriodo();
+      if ($("periodo-confirmar").disabled) return;
+      if (contagemPeriodo.de !== de || contagemPeriodo.ate !== ate) return;
+    }
+    const total = contagemPeriodo.total;
+    confirmar(
+      "Excluir alertas do período?",
+      plural(total, "alerta", "alertas") +
+        " entre " +
+        dataDoPeriodo(de) +
+        " e " +
+        dataDoPeriodo(ate) +
+        (total === 1 ? " será excluído" : " serão excluídos") +
+        " definitivamente. Esta ação não pode ser desfeita.",
+      "Excluir alertas",
+      async function () {
+        try {
+          const resposta = await api("/api/admin/alertas/limpar-periodo", {
+            method: "POST",
+            body: JSON.stringify({ de: de, ate: ate }),
+          });
+          $("dialogo-periodo").close();
+          avisar(
+            resposta.removidos === 0
+              ? "Nenhum alerta encontrado no período."
+              : plural(resposta.removidos, "alerta excluído", "alertas excluídos") + ".",
+          );
+          await carregarAlertas(1);
+          // Os indicadores da Visão geral também refletem a exclusão.
+          estado.resumoCarregado = false;
+          estado.resumoAssinatura = "";
+          await carregarResumo();
+        } catch (erro) {
+          tratarErro(erro);
+        }
+      },
+    );
   });
 
   const limparTudo = $("limpar-tudo");
@@ -2822,21 +3314,21 @@ function ligarEventos() {
 
   const INFORMACOES_ABAS = {
     visao:
-      "Resume o que os alertas do período mostram: quantos foram gerados, como variaram em relação ao período anterior, em quais níveis de risco, quais departamentos concentram o risco, quais categorias foram identificadas e quantos vazamentos foram evitados. É também nesta tela que se define a tolerância, usada para marcar um departamento como crítico.",
-    vazamentos:
-      "Alertas de risco alto e médio em que o colaborador cancelou o envio depois do aviso. Cada cancelamento é um vazamento que não aconteceu, e é o indicador que mostra à diretoria se o risco está caindo e se o produto entrega o que promete.",
+      "Resume o que os alertas do período mostram: quantos foram gerados, em quais níveis de risco, quais departamentos concentram o risco, quais categorias foram identificadas e qual foi o comportamento dos colaboradores após o aviso. É também nesta tela que se define a tolerância usada para classificar departamentos na tabela de comportamento.",
+    cancelamentos:
+      "Este indicador apresenta a proporção de cancelamentos após alertas de risco médio e alto. O percentual é calculado dividindo o número de cancelamentos pelo total de alertas desses níveis com decisão registrada, multiplicado por 100. O resultado consolidado considera a quantidade de registros de cada nível, e não a média simples dos percentuais. O cancelamento indica que o envio não foi realizado após o alerta, mas não comprova, isoladamente, que um vazamento teria ocorrido.",
     mapa:
       "Cada célula conta os alertas do departamento naquele nível de risco. A cor identifica o nível e a intensidade cresce com a quantidade, para comparar as células de relance. A coluna Total soma os alertas do departamento.",
     tendencia:
-      "Envios após o aviso, por semana: mostra se o aviso muda o comportamento ao longo do tempo, com o limite tracejado na tolerância configurada. Tendência da taxa de envio: comparação entre o período atual e o anterior.",
+      "Envios após o aviso, por semana: mostra se o aviso muda o comportamento ao longo do tempo. Cada ponto é uma semana com alertas; semanas sem registros ficam como lacuna, sem taxa. Tendência da taxa de envio: comparação entre o período atual e o anterior.",
     tolerancia:
       "Percentual de alertas de risco alto a partir do qual um departamento é marcado como crítico. Vale para departamentos com ao menos 3 alertas; abaixo disso, ficam em observação.",
     alertas:
       "Registra cada aviso exibido nas extensões, com a IA usada, o departamento, o colaborador, a origem (texto, imagem ou PDF), o nível de risco, as categorias identificadas e a decisão de enviar ou cancelar. O conteúdo da conversa não é guardado. Os registros podem ser filtrados por data, departamento e nível, exportados em CSV ou PDF e mantidos pelo período de retenção definido aqui.",
     regras:
-      "Reúne as regras que a extensão usa para identificar dados sensíveis. Cada regra pertence a um departamento, tem um nível de risco (baixo, médio ou alto) e um padrão de busca, que pode ser uma palavra-chave ou uma expressão regular. As regras podem ser criadas, editadas, ativadas, desativadas e excluídas, e as mudanças chegam às extensões automaticamente.",
+      "Reúne as regras que a extensão usa para identificar dados sensíveis. As regras são globais: valem para todos os colaboradores, independentemente do departamento. Cada regra tem uma categoria de informação, um nível de risco (baixo, médio ou alto) e um padrão de busca, que pode ser uma palavra-chave ou uma expressão regular. As regras podem ser criadas, editadas, ativadas, desativadas e excluídas, e as mudanças chegam às extensões automaticamente.",
     areas:
-      "Lista os departamentos da empresa, que servem a duas funções: organizar as regras por área e identificar onde cada colaborador trabalha, já que ele escolhe o departamento na extensão. Com isso, risco e letramento podem ser comparados entre as áreas. Cada departamento mostra a própria matriz de risco e, ao ser excluído, mantém o histórico de alertas.",
+      "Lista os departamentos da empresa. O painel é a fonte oficial da lista: o que é criado, renomeado ou excluído aqui chega às Opções da extensão na próxima sincronização. O departamento identifica onde cada colaborador trabalha, já que ele escolhe a área na extensão, e permite comparar risco e letramento entre as áreas. As regras não pertencem a departamentos. Ao excluir, os alertas anteriores mantêm o nome do departamento como registro histórico.",
     mensagens:
       "Define os textos que o colaborador lê no aviso exibido antes do envio, com uma mensagem para cada situação: risco baixo, quando há detecções de baixo risco; sem detecções, quando nada sensível é encontrado e o aviso exibe o selo de verificação; risco médio; e risco alto. Como o nível e as categorias identificadas já aparecem no próprio aviso, as mensagens trazem apenas a orientação, com limite de caracteres para manter o aviso curto. As alterações chegam às extensões automaticamente.",
     monitoramento:
@@ -2882,7 +3374,10 @@ function ligarEventos() {
     if (evento.key === "Escape") fecharPopoverInfo();
   });
 
-  window.addEventListener("resize", fecharPopoverInfo);
+  // O pop-up acompanha o botão na rolagem (da página e de contêineres
+  // internos) e no redimensionamento; sai de cena quando o botão desaparece.
+  document.addEventListener("scroll", agendarPosicaoPopover, true);
+  window.addEventListener("resize", agendarPosicaoPopover);
 
   document.querySelectorAll("[data-fecha]").forEach(function (botao) {
     botao.addEventListener("click", function () {
@@ -2926,8 +3421,12 @@ function iniciarAtualizacaoAutomatica() {
 }
 
 document.addEventListener("DOMContentLoaded", function () {
+  prepararCarregamento();
+  limitarDatasAoHoje();
   atualizarRotuloTema();
   ligarEventos();
-  irPara("visao");
+  Promise.resolve(irPara("visao"))
+    .catch(tratarErro)
+    .finally(liberarCarregamento);
   iniciarAtualizacaoAutomatica();
 });

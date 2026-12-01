@@ -34,8 +34,8 @@
       "descricao": "Infraestrutura, credenciais e código proprietário. Não devem ser colados em ferramentas externas.",
       "regras": [
         { "nome": "Nome de software", "risco": "baixo" },
-        { "nome": "Mensagem de erro genérica", "risco": "baixo" },
-        { "nome": "Endereço de servidor interno", "risco": "alto" },
+        { "nome": "Mensagem de erro genérica", "risco": "medio" },
+        { "nome": "Endereço de servidor interno", "risco": "medio" },
         { "nome": "Código-fonte interno", "risco": "alto" },
         { "nome": "Senha ou credencial", "risco": "alto" },
         { "nome": "Token ou chave de API", "risco": "alto" },
@@ -54,8 +54,8 @@
         { "nome": "Dump ou backup de banco", "risco": "alto" },
         { "nome": "Dados de clientes", "risco": "alto" },
         { "nome": "Acesso remoto ou VPN", "risco": "alto" },
-        { "nome": "Relatório de vulnerabilidade", "risco": "medio" },
-        { "nome": "Arquivo de ambiente", "risco": "medio" }
+        { "nome": "Relatório de vulnerabilidade", "risco": "alto" },
+        { "nome": "Arquivo de ambiente", "risco": "alto" }
       ]
     },
     {

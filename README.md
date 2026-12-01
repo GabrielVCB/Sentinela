@@ -4,135 +4,224 @@
 
 # Sentinela
 
-**Governança e letramento em IA para o uso corporativo de ferramentas generativas**
+**Detecção local de dados sensíveis antes do envio a ferramentas de IA públicas**
 
-*O que é confidencial não deveria virar prompt.*
+Versão do servidor **5.0.0** · Extensão **5.0.0** para Chrome e Edge (Manifest V3) · Flask · PostgreSQL
 
-Versão **4.5.0** · Extensão para Chrome e Edge · Flask · PostgreSQL
-
-[Baixar a extensão](./public/sentinela-extensao.zip) · [Baixar o projeto](./public/sentinela-projeto.zip) · [Como funciona](#como-funciona) · [Instalação](#instalação-da-extensão)
+[Baixar a extensão](./public/sentinela-extensao.zip)
 
 </div>
 
 ---
 
-## Visão geral
+## Sobre o projeto
 
-O Sentinela é uma camada de governança para o uso de IAs públicas no trabalho. A extensão identifica dados sensíveis no conteúdo que será enviado e exibe um aviso educativo antes do envio. O painel administrativo recebe apenas os metadados do alerta e transforma as decisões em indicadores de letramento.
+Sentinela é um projeto de portfólio formado por três peças que trabalham juntas: uma extensão de navegador que analisa o conteúdo digitado em chats de IA, um servidor Flask que distribui a matriz de regras e recebe os alertas, e um painel administrativo que audita e agrega esses registros.
 
-| Público | O que recebe |
-| --- | --- |
-| **Colaborador** | Um aviso curto no momento do risco, com nível, categorias e orientação. |
-| **Empresa** | Visibilidade dos departamentos que mais expõem dados e onde o aviso ainda não funciona. |
+A análise acontece inteiramente no navegador. O servidor recebe apenas metadados do alerta — site, departamento, colaborador, nível de risco, tipos detectados, origem e decisão. O texto, a imagem e o PDF analisados nunca são transmitidos nem armazenados.
 
-## Principais recursos
+O repositório reúne o código da extensão (`extensao/`), do servidor e do painel (`servidor/`), a matriz inicial de regras (`servidor/dados/regras.json`) e os testes automatizados (`tests/`).
 
-- **Análise local:** texto digitado, colagens, imagens e PDFs são processados no navegador, antes do envio.
-- **Aviso contextual:** o nível de risco é calculado pela regra mais grave encontrada e exibido no próprio campo de texto.
-- **Auditoria sem conteúdo:** o painel registra IA, departamento, colaborador, origem, nível, categorias e decisão — nunca o texto, a imagem ou o PDF.
-- **Letramento:** compara envios e cancelamentos por departamento e destaca onde o aviso precisa ser reforçado.
-- **Indicadores para a gestão:** vazamentos evitados, taxa de envio após alerta, mapa de risco por departamento e origem do conteúdo (texto, colagem, imagem e PDF).
-- **Gestão centralizada:** regras, departamentos, mensagens, IAs autorizadas e dispositivos são controlados no painel e sincronizados com as extensões.
-- **Privacidade por design:** o conteúdo é analisado no próprio navegador e descartado; não é armazenado no servidor.
-
-## Como funciona
+## Arquitetura do sistema
 
 ```mermaid
 flowchart LR
-    A["Colaborador usa<br/>uma IA pública"] --> B["Extensão analisa<br/>o conteúdo localmente"]
-    B --> C{"Risco encontrado?"}
-    C -- "Não" --> D["Envio segue<br/>normalmente"]
-    C -- "Sim" --> E["Aviso com nível<br/>e categorias"]
-    E --> F["Colaborador decide<br/>enviar ou cancelar"]
-    F --> G["Apenas metadados<br/>chegam ao painel"]
+    subgraph NAV["Navegador do colaborador"]
+        CS["Content script<br/>análise local"]
+        OFF["Documento offscreen<br/>OCR e extração de PDF"]
+        SW["Service worker<br/>fila, sincronização e envio"]
+        OPT["Opções<br/>código, departamento e colaborador"]
+    end
+
+    CS -->|"imagem ou PDF"| OFF
+    OFF -->|"texto extraído"| CS
+    CS -->|"metadados do alerta"| SW
+    OPT --> SW
+    SW <-->|"X-API-Token e X-Device-ID"| API["Flask<br/>API, painel e landing"]
+    API --> DB[("PostgreSQL")]
+    API -->|"/detectores.js"| CS
 ```
 
-1. O colaborador usa uma IA pública com texto, imagem ou PDF.
-2. A extensão analisa o conteúdo localmente e aplica as regras ativas.
-3. Se houver risco, o aviso aparece antes do envio com o nível e as categorias encontradas.
-4. O colaborador decide enviar ou cancelar. Apenas o registro do alerta é enviado ao painel.
+| Componente | Responsabilidade | Código |
+| --- | --- | --- |
+| Content script | Lê o campo de texto, chama o motor de detecção, exibe o aviso e intercepta o envio | `extensao/content.js` |
+| Service worker | Sincroniza configuração, mantém a fila de alertas e fala com o servidor | `extensao/background.js` |
+| Documento offscreen | Executa Tesseract.js (OCR) e pdf.js fora da página, ambos empacotados | `extensao/offscreen.js` |
+| Opções | Código de conexão, departamento, colaborador e teste de conexão | `extensao/options.js` |
+| Motor de detecção | Detectores embutidos e aplicação das regras vindas do servidor | `extensao/detectores.js` |
+| Servidor Flask | Landing, painel, API da extensão e exportações | `servidor/app.py` |
+| Persistência | Esquema, migrações, seed da matriz e consultas | `servidor/db.py` |
+| Matriz inicial | 44 regras com categoria, risco, tipo e padrão | `servidor/dados/regras.json` |
 
-Em risco médio ou alto, o envio pede confirmação. O Sentinela orienta, mas **não bloqueia** a decisão do colaborador.
-
-## Extensão
-
-| Item | Informação |
-| --- | --- |
-| **Versão** | 4.5.0 |
-| **Navegadores** | Chrome e Edge (Manifest V3) |
-| **Permissões** | `storage`, `offscreen`, `alarms`, `scripting` |
-| **Acesso a sites** | `https://*/*`, limitado às IAs autorizadas no painel |
-| **Análise** | Local, sem envio do conteúdo ao servidor |
-
-A permissão `offscreen` permite extrair texto de imagens e PDFs em uma página isolada da extensão. `alarms` mantém a sincronização e a fila de reenvio; `scripting` injeta o detector nas IAs adicionadas pelo painel. A sincronização baixa a matriz completa apenas quando a configuração muda.
-
-### Instalação
-
-1. Baixe o ZIP pelo painel ou pelo link acima e extraia o arquivo.
-2. Abra `chrome://extensions` ou `edge://extensions` e ative o **Modo do desenvolvedor**.
-3. Escolha **Carregar sem compactação** e selecione a pasta `extensao`.
-4. Nas **Opções**, cole o código de conexão fornecido pelo administrador.
-5. Informe o departamento, o identificador do colaborador e use **Testar conexão**.
-
-O código completo já inclui o endereço do servidor. Após atualizar o projeto, recarregue a extensão em `chrome://extensions` para que o navegador exiba a versão 4.5.0.
-
-## Painel administrativo
-
-| Tela | O que centraliza |
-| --- | --- |
-| **Visão geral** | Indicadores (total de alertas, alto risco, taxa de envio e departamentos críticos), evolução dos alertas, vazamentos evitados, departamento por nível, envios após o aviso por semana, origem do conteúdo e efetividade por departamento. |
-| **Alertas** | Filtros por data, departamento e nível, paginação e exportação em CSV ou PDF. |
-| **Regras e departamentos** | Criação, edição, ativação e exclusão de regras; matriz de risco por área. |
-| **Monitoramento** | Monitoramento geral, IAs autorizadas, dispositivos conectados, código de conexão e download da extensão. |
-| **Administradores** | Contas de acesso, troca de senha e histórico de alterações administrativas. |
-
-O indicador central de letramento é o **“enviou mesmo assim”**. Muitos cancelamentos indicam que o aviso está funcionando; muitos envios em risco alto indicam necessidade de treinamento, contexto ou uma ferramenta corporativa autorizada. Em paralelo, **Vazamentos evitados** mostra quantos alertas de risco alto e médio foram cancelados depois do aviso, com a porcentagem ao lado da contagem — o indicador que traduz o valor do produto para a diretoria.
-
-Os mesmos dados atendem a leituras diferentes: a diretoria acompanha vazamentos evitados, tendência e variação; a segurança revisa alertas pendentes, tipos de dado e cobertura; o jurídico/LGPD usa os tipos de dado e o relatório exportável; o RH vê envios por semana e departamentos críticos. Todas as telas têm estados de carregamento (esqueletos) e estados vazios explicativos, para não confundir ausência de dados com ausência de risco.
-
-## Privacidade e segurança
-
-- O conteúdo é analisado no navegador e **não é armazenado**.
-- O painel recebe apenas metadados: IA, departamento, colaborador, origem, nível, categorias e decisão.
-- O acesso ao painel é protegido por login e sessão de duração limitada.
-- O código de conexão autoriza a extensão a registrar alertas, mas não concede acesso ao painel.
-- A matriz completa de regras fica restrita à API autenticada da extensão.
-
-## Arquitetura
+O Flask é o único processo do sistema: serve a landing, o painel, os estáticos e a API da extensão. Não há fila externa nem worker — a fila de reenvio vive no `chrome.storage.local` da extensão. O esquema do banco é criado na inicialização e evoluído por migrações idempotentes registradas em `schema_migrations` (`servidor/db.py`).
 
 ```mermaid
-flowchart LR
-    E["Extensão<br/>Chrome e Edge"] <--> P["Painel<br/>Flask"] <--> D[("PostgreSQL")]
+sequenceDiagram
+    participant C as Colaborador
+    participant CS as Content script
+    participant SW as Service worker
+    participant F as Flask
+    participant DB as PostgreSQL
+
+    C->>CS: digita ou cola conteúdo
+    CS->>CS: aplica detectores e regras (local)
+    alt risco médio ou alto
+        CS->>C: aviso com nível e categorias
+        C->>CS: envia mesmo assim ou cancela
+    end
+    CS->>SW: REGISTRAR_ALERTA (metadados)
+    SW->>F: POST /api/alertas
+    F->>DB: INSERT alertas + alerta_itens
+    F-->>SW: id do alerta
 ```
+
+## Tecnologias utilizadas
 
 | Camada | Tecnologia |
 | --- | --- |
-| **Extensão** | Manifest V3, JavaScript puro e Shadow DOM |
-| **Painel** | Flask, Jinja, HTML e CSS |
-| **Banco de dados** | PostgreSQL (Neon) |
-| **Hospedagem** | Render |
-| **Automação** | GitHub Actions |
+| Extensão | Manifest V3, JavaScript puro sem etapa de build, Shadow DOM, `chrome.storage.local`, `chrome.alarms`, `chrome.scripting`, `chrome.offscreen` |
+| Extração local | Tesseract.js (OCR, modelos `por` e `eng`) e pdf.js, ambos embarcados em `extensao/vendor/` |
+| Servidor | Python 3.12, Flask, Jinja, Gunicorn (WSGI), psycopg 3, Flask-CORS, ProxyFix |
+| Banco de dados | PostgreSQL (Neon ou Supabase) |
+| Interface do painel | HTML, CSS e JavaScript sem framework, com cache-busting por versão nos estáticos |
+| Testes e CI | `node --test` para o motor compartilhado, `unittest` para a matriz, GitHub Actions |
 
-A landing oficial é servida pelo Flask em `servidor/templates/landing.html`. Na prévia do Freebuff, o Vite encaminha a raiz para o próprio Flask, então o navegador mostra exatamente a mesma página que será publicada — não existe uma segunda versão da landing.
+## Motor de detecção e organização das 44 regras
 
-### Prévia local
+O motor fica em `extensao/detectores.js` e roda dentro do content script. Ele recebe o texto digitado, os anexos já extraídos e a colagem, e devolve somente metadados: tipo detectado, área, risco e número de ocorrências.
 
-O preview do Vite inicia o painel Flask real com um PostgreSQL embutido e dados de demonstração. Consulte [`DEPLOY.md`](./DEPLOY.md) para a publicação.
+A análise combina duas camadas:
 
-```bash
-bun install
-bun run dev
-```
+- **Detectores embutidos**, que não dependem de configuração: CPF e CNPJ com validação dos dígitos verificadores, cartões pelo algoritmo de Luhn, segredos de alta entropia, trechos de código-fonte e colagens extensas.
+- **Regras editáveis**, baixadas do servidor em `/api/config`, aplicadas apenas quando estão ativas e com padrão preenchido.
 
-Acesse `/painel` e entre com `admin` / `admin123` no ambiente de prévia. A extensão continua precisando de um servidor HTTPS público para testar o fluxo completo.
+### Palavras-chave e expressões regulares
 
-## Documentação e suporte
+| Tipo | Como é aplicado |
+| --- | --- |
+| `palavra-chave` | O padrão é uma lista de termos separados por vírgula. Texto e termos passam por normalização (sem acentos, minúsculas) e cada termo só conta quando aparece isolado, entre limites de palavra. Termos com menos de dois caracteres são ignorados. |
+| `regex` | O padrão é compilado como `RegExp` com flags `gi`, limitado a 500 caracteres. Uma expressão inválida é ignorada em tempo de execução, e o cadastro no painel recusa regex inválida antes de gravar. |
 
-- [Guia de deploy](./DEPLOY.md)
-- [Gerar os ZIPs de download](./scripts/gerar_zips.py)
-- [Extensão para download](./public/sentinela-extensao.zip)
-- [Projeto completo](./public/sentinela-projeto.zip)
+Regras com nome `cpf` ou `cnpj` passam por um validador adicional: a expressão encontra o candidato e o dígito verificador decide se ele conta como ocorrência, o que evita alertas com números inválidos. A contagem por regra é limitada a 50 ocorrências.
 
-## Licença
+Colagens com 1.200 caracteres ou mais geram uma detecção própria ("Colagem de texto longo"), classificada como alto risco quando há indício de código-fonte, 6.000 caracteres ou 80 linhas; caso contrário, médio.
 
-Projeto pessoal de portfólio. Consulte o autor antes de qualquer reutilização comercial.
+### Organização da matriz
+
+A matriz inicial tem 44 regras, distribuídas em sete categorias de informação:
+
+| Categoria | Regras |
+| --- | --- |
+| Dados pessoais (`dados-pessoais`) | 10 |
+| Dados pessoais sensíveis (`dados-sensiveis`) | 1 |
+| Informações financeiras e comerciais (`financeiro`) | 7 |
+| Documentos jurídicos (`juridico`) | 6 |
+| Estratégia e projetos (`estrategia`) | 5 |
+| Credenciais e acessos (`credenciais`) | 9 |
+| Código e infraestrutura (`infraestrutura`) | 6 |
+
+Na matriz inicial, 35 regras usam palavras-chave e 9 usam expressões regulares; 25 são de risco alto, 13 médio e 6 baixo. A categoria descreve a natureza do dado e serve para organizar o painel e os relatórios — ela não restringe onde a regra é aplicada.
+
+As regras são **globais**: valem para todos os colaboradores, qualquer que seja o departamento. O vínculo com área é opcional (`area_id` anulável, com `ON DELETE SET NULL`) e existe apenas para a leitura ilustrativa da matriz na landing. O arquivo `servidor/dados/regras.json` mantém seis áreas de exemplo — RH, Financeiro, TI, Segurança da Informação, Jurídico e Projetos e Estratégias — sem que isso condicione a detecção.
+
+### Classificação de risco
+
+Cada regra tem um risco: **baixo**, **médio** ou **alto**. As detecções do mesmo tipo são consolidadas mantendo o maior risco e a maior contagem. O nível do alerta é sempre a **maior gravidade encontrada** entre tudo o que foi detectado no conteúdo — se houver uma detecção alta e várias médias, o alerta é alto.
+
+O servidor não confia no nível enviado pela extensão: ele recalcula o nível final a partir dos itens recebidos em `alerta_itens` (`nivel_por_itens`, em `servidor/app.py`).
+
+O comportamento na interface segue o nível:
+
+| Nível | Comportamento |
+| --- | --- |
+| Baixo | O envio não é interrompido; havendo detecções, o alerta é registrado no momento do envio. |
+| Médio e alto | O envio é interceptado e o colaborador decide entre enviar mesmo assim ou cancelar. O Sentinela orienta; não impede a decisão. |
+
+Enquanto um print ou PDF ainda está sendo lido, o envio fica retido até a extração terminar. Com o monitoramento desligado no painel, a extensão não analisa, não avisa e não intercepta.
+
+Os testes cobrem o motor com 44 casos positivos e 44 negativos (`tests/precisao_regras.test.mjs`) e a integridade da matriz em Python (`tests/`), executados no CI em push para a `main` e em pull requests.
+
+## Funcionamento da extensão
+
+1. O content script localiza o campo de composição do chat a partir de seletores declarados por site (`SITES`, em `extensao/content.js`).
+2. Edições no campo disparam a análise com debounce; imagens e PDFs anexados vão para o documento offscreen, que devolve o texto extraído.
+3. O motor aplica detectores embutidos e as regras ativas e devolve nível, tipos e contagem — sem reter o conteúdo.
+4. Com risco baixo, o aviso é apenas informativo. Com risco médio ou alto, o clique no botão de envio é interceptado e um diálogo aparece; a decisão do colaborador é registrada.
+5. O alerta é entregue ao service worker, que o enfileira e envia ao servidor.
+
+O aviso é renderizado em Shadow DOM, então o CSS da página não interfere nele. A extensão também se reinjeta em abas já abertas quando a política muda, e uma instância órfã (após atualização da extensão) é substituída em vez de deixar a aba sem proteção.
+
+Nas **Opções** o colaborador informa o código de conexão, o departamento (escolhido na lista devolvida pelo servidor) e o identificador do colaborador, e usa **Testar conexão**. O departamento é guardado também pelo `id`, então renomear uma área no painel não desvincula quem já estava configurado. Os domínios de IAs adicionadas no painel são autorizados na mesma gravação, via permissões opcionais de host.
+
+## Comunicação e sincronização
+
+| Rota | Uso |
+| --- | --- |
+| `GET /api/config/versao` | Consulta leve: versão da configuração e versão do código de conexão. |
+| `GET /api/config` | Matriz de regras ativas, mensagens educativas, departamentos, IAs autorizadas e política de monitoramento. |
+| `POST /api/alertas` | Registro do alerta (apenas metadados) com `evento_id` para idempotência. |
+| `POST /api/dispositivos/registrar` | Contato da instalação: colaborador, departamento, versão da extensão. |
+| `GET /detectores.js` | Entrega o mesmo motor usado pela extensão, servido do repositório. |
+
+A extensão envia dois cabeçalhos: `X-API-Token` (código de conexão) e `X-Device-ID` (identificador aleatório da instalação). O CORS é restrito à origem `chrome-extension://` e a origens web declaradas explicitamente em `SENTINELA_CORS_ORIGINS`; `*` é descartado.
+
+**Sincronização.** Um alarme de 1 minuto consulta `/api/config/versao`. Toda alteração relevante no painel (regra, departamento, mensagem, IA autorizada, monitoramento) grava uma nova versão em `configuracoes.config_versao`, com timestamp em nanossegundos. Só quando o valor muda a extensão baixa `/api/config` completo e atualiza o cache em `chrome.storage.local` — o poll normal trafega poucos bytes. O servidor mantém um cache curto da resposta (5 segundos por padrão, ajustável em `SENTINELA_CONFIG_CACHE`) e o invalida a cada gravação.
+
+**Fila de alertas.** Se o servidor estiver indisponível, o alerta fica no `chrome.storage.local` e um segundo alarme tenta reenviar a cada minuto. Cada alerta carrega um `evento_id`; o servidor recusa a duplicação consultando o identificador e tratando violação de integridade, então uma retentativa não cria duas linhas na auditoria. Antes de enfileirar, a extensão sanea o payload (até 20 tipos detectados, campos com tamanho limitado).
+
+**Dispositivos.** O painel classifica cada instalação como ativa, desatualizada (código de conexão anterior), sem sinal (24 horas sem contato) ou removida. Um dispositivo desconectado recebe `403` nas rotas autenticadas; ao salvar o código novo nas Opções, ele volta a ser aceito sem reinstalar a extensão, porque o servidor compara a versão do código.
+
+## Tratamento dos dados e controle de acesso
+
+**O que não é armazenado.** O conteúdo analisado (texto, colagem, imagem, PDF) permanece no navegador, é usado apenas para classificar e é descartado. Não existe tabela, campo ou log com o conteúdo enviado.
+
+**Exportações.** O CSV é gerado em lotes e transmite todos os registros que correspondem aos filtros, sem limite fixo. O PDF, que precisa montar todas as páginas em memória, usa um teto de 20.000 registros e informa no próprio arquivo quando esse limite é atingido, indicando o CSV para a base completa.
+
+**O que é armazenado.**
+
+| Tabela | Conteúdo |
+| --- | --- |
+| `alertas` | `evento_id`, origem (`texto`, `colagem`, `imagem`, `pdf`, `anexo`), data e hora em UTC, site, departamento, colaborador, nível e decisão (`enviou` ou `cancelou`). |
+| `alerta_itens` | Um registro por tipo detectado, com o risco do item e a área ilustrativa da regra. |
+| `areas`, `regras`, `mensagens`, `sites_monitorados` | Configuração distribuída para a extensão. |
+| `dispositivos`, `configuracoes` | Instalações conhecidas, código de conexão e versões. |
+| `usuarios_admin`, `atividades_admin`, `regras_historico` | Contas do painel e trilha de auditoria administrativa. |
+
+O alerta é associado ao **departamento do colaborador**, definido nas Opções da extensão a partir da lista cadastrada no painel. O identificador do colaborador é obrigatório: sem ele o servidor recusa o registro. A área que aparece nos itens é a da regra na matriz ilustrativa, não o departamento de quem enviou.
+
+**Autenticação do painel.** Login por usuário e senha, com hash `scrypt` no banco (`usuarios_admin.senha_hash`). A sessão é um cookie `HttpOnly`, `SameSite=Lax` (`None` apenas no preview embutido), `Secure` em HTTPS, com validade de 8 horas. Cinco tentativas erradas bloqueiam a conta por 15 minutos, com o bloqueio persistido no Postgres — reiniciar a instância não o zera. O login também tem limite de 20 tentativas por IP a cada 15 minutos. Contas excluídas invalidam imediatamente as sessões abertas, e ações sensíveis exigem o superadmin inicial.
+
+**Código de conexão.** É um par `URL do servidor|token`. O token fica em `configuracoes` (ou em `SENTINELA_API_TOKEN`, que tem prioridade) e é comparado com `hmac.compare_digest`. Ele autoriza apenas as rotas da extensão — não abre o painel, que depende de sessão. Renovar o código incrementa `api_token_versao`, o que marca os dispositivos antigos como desatualizados e permite desconectar uma instalação sem afetar as demais.
+
+**Transporte e cabeçalhos.** `ProxyFix` recupera esquema e IP de origem atrás de proxy, e `SENTINELA_FORCAR_HTTPS` redireciona para HTTPS quando necessário. As respostas enviam `Content-Security-Policy` restritiva, `X-Frame-Options: DENY` fora do preview, `nosniff`, `Referrer-Policy` e HSTS em HTTPS. O limite de requisições cobre login, alertas (120 por minuto por IP) e download do ZIP (30 por minuto por IP).
+
+## Permissões da extensão
+
+| Permissão | Finalidade |
+| --- | --- |
+| `storage` | Guardar configuração sincronizada, código de conexão, identificação do colaborador e a fila de alertas em `chrome.storage.local`. |
+| `offscreen` | Criar uma página isolada para rodar Tesseract.js e pdf.js sem depender do DOM do site. |
+| `alarms` | Manter o poll de sincronização e a retentativa da fila a cada minuto, mesmo com a página fechada. |
+| `scripting` | Injetar o detector nas IAs adicionadas pelo painel, depois que o domínio é autorizado nas Opções. |
+| `optional_host_permissions: https://*/*` | Concedidas sob demanda, não na instalação: cobrem o servidor informado no código de conexão e os domínios das IAs adicionadas no painel, autorizados pelo colaborador ao salvar as Opções. A análise só roda em sites presentes na política do painel. |
+| `content_scripts` | Declaração estática dos domínios suportados: ChatGPT, Gemini, Claude e Copilot. |
+| `web_accessible_resources` | Disponibiliza apenas `sentinela-logo.svg` para a interface do aviso. |
+
+A política de segurança da extensão (`content_security_policy.extension_pages`) permite `wasm-unsafe-eval`, necessário para o núcleo WebAssembly do Tesseract.js, e mantém `script-src` restrito à própria extensão. Nenhum código remoto é carregado em tempo de execução.
+
+Os quatro chats declarados em `content_scripts` recebem o detector direto pela declaração do manifest, sem permissão ampla de host. Para qualquer outra IA cadastrada no painel, o acesso ao domínio é pedido ao colaborador no momento em que ele salva as Opções — o service worker confere a permissão antes de injetar o script e informa quando ela não foi concedida.
+
+## Instalação da extensão
+
+1. Baixe o ZIP pelo link de download no topo deste documento e extraia o arquivo.
+2. Abra `chrome://extensions` (ou `edge://extensions`) e ative o **Modo do desenvolvedor**.
+3. Escolha **Carregar sem compactação** e selecione a pasta `extensao` extraída.
+4. Abra as **Opções** da extensão e cole o código de conexão fornecido pelo administrador do painel. O código já contém o endereço do servidor, no formato `URL|token`.
+5. Escolha o departamento na lista carregada do servidor e informe o identificador do colaborador.
+6. Use **Testar conexão** e confirme que a lista de departamentos foi carregada.
+
+Na primeira gravação, os domínios das IAs autorizadas no painel são solicitados como permissões opcionais de host. Depois de autorizar, recarregue as abas dos chats já abertos para que o detector seja injetado. Ao atualizar o código local, recarregue a extensão em `chrome://extensions` para aplicar a nova versão.
+
+## Licença e utilização
+
+Projeto pessoal de portfólio, sem licença formal definida neste repositório. O código é publicado para avaliação técnica; consulte o autor antes de qualquer reutilização comercial.

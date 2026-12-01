@@ -10,11 +10,14 @@ const destinosPainel = [
   "/painel",
   "/login",
   "/logout",
+  "/demo",
   "/api",
   "/static",
   "/downloads",
   "/detectores.js",
   "/favicon.ico",
+  "/robots.txt",
+  "/sitemap.xml",
 ];
 const proxyPainel: Record<string, { target: string }> = Object.fromEntries(
   destinosPainel.map((destino) => [
@@ -24,7 +27,9 @@ const proxyPainel: Record<string, { target: string }> = Object.fromEntries(
 );
 
 // Na prévia, a raiz serve a landing oficial do Flask. Assim o que aparece no
-// navegador é exatamente o que será publicado, sem duas versões da página.
+// navegador é exatamente o que será publicado, sem duas versões da página. O
+// React abaixo do Vite fica apenas como página de contingência quando o painel
+// Flask não está de pé (por isso `src/pages/Landing.tsx` não é a landing real).
 proxyPainel["^/$"] = { target: `http://127.0.0.1:${portaPainelPreview}` };
 
 // https://vite.dev/config/

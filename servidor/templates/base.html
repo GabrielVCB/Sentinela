@@ -3,11 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="robots" content="noindex" />
+    {# Padrão das áreas privadas (login, painel e demonstração). A landing
+       pública sobrescreve este bloco para permitir indexação. #}
+    {% block metadados %}<meta name="robots" content="noindex, nofollow" />{% endblock %}
     <meta name="theme-color" content="#01986D" />
     <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='sentinela-logo.svg') }}?v={{ versao_assets }}" />
     <link rel="icon" type="image/png" sizes="64x64" href="{{ url_for('static', filename='favicon.png') }}?v={{ versao_assets }}" />
-    <title>{% block titulo %}Sentinela · Governança de IA{% endblock %}</title>
+    <title>{% block titulo %}Sentinela{% endblock %}</title>
+    {% block canonical %}{% endblock %}
     {% block tema %}<script src="{{ url_for('static', filename='tema.js') }}?v={{ versao_assets }}"></script>{% endblock %}
     <link rel="stylesheet" href="{{ url_for('static', filename='painel.css') }}?v={{ versao_assets }}" />
     {% block estilos %}{% endblock %}

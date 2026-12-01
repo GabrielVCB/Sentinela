@@ -2,13 +2,25 @@
 {% block titulo %}Painel · Sentinela{% endblock %}
 
 {% block corpo %}
-<div class="app">
+{# A espera de abertura só existe no painel real, cuja primeira consulta vai ao
+   banco. Na demonstração os dados são locais: o painel aparece direto. #}
+{% if not demo %}
+<div class="carregando-tela" id="carregando-inicial" role="status" aria-live="polite">
+  <div class="carregando-caixa">
+    <img class="carregando-logo" src="{{ url_for('static', filename='sentinela-logo.svg') }}?v={{ versao_assets }}" alt="" aria-hidden="true" />
+    <p class="carregando-texto">Carregando o painel…</p>
+    <p class="carregando-detalhe" id="carregando-detalhe" hidden></p>
+    <button type="button" class="botao pequeno carregando-acao" id="carregando-repetir" hidden>Tentar de novo</button>
+  </div>
+</div>
+{% endif %}
+
+<div class="app{% if demo %} app-demo{% endif %}">
   <aside class="menu">
     <a class="marca-bloco" href="/">
       <img class="marca-olhos" src="{{ url_for('static', filename='sentinela-logo.svg') }}?v={{ versao_assets }}" alt="" aria-hidden="true" />
       <span class="marca-texto">
         <span class="marca">Sentinela</span>
-        <span class="micro">governança de ia</span>
       </span>
     </a>
 
@@ -44,21 +56,47 @@
     </nav>
 
     <div class="menu-rodape">
-      <button type="button" class="alternar-tema" id="alternar-tema" aria-pressed="false">
-        <svg class="icone-tema icone-lua" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M20 15.2A8.5 8.5 0 0 1 8.8 4a8.5 8.5 0 1 0 11.2 11.2Z" /></svg>
-        <svg class="icone-tema icone-sol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4" /></svg>
-        <span id="tema-rotulo">Modo escuro</span>
-      </button>
+      <div class="linha-aparencia">
+        <p class="rotulo">Aparência</p>
+        <div class="seletor-tema" role="group" aria-label="Aparência">
+          <button type="button" class="opcao-tema" data-tema-opcao="claro" aria-pressed="true" aria-label="Modo claro" title="Modo claro">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2" /><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6" /></svg>
+          </button>
+          <button type="button" class="opcao-tema" data-tema-opcao="escuro" aria-pressed="false" aria-label="Modo escuro" title="Modo escuro">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.2 8.2 0 1 0 10.2 10.2Z" /></svg>
+          </button>
+        </div>
+      </div>
       <p class="rotulo">Sessão</p>
       <p class="usuario">{{ usuario }}</p>
+      {% if demo %}
+      <a href="{{ url_for('landing') }}" class="link-sair" id="demo-sair">Sair da demonstração</a>
+      {% else %}
       <a href="{{ url_for('logout') }}" class="link-sair">Encerrar sessão</a>
+      {% endif %}
     </div>
   </aside>
 
   <main class="conteudo">
     <div class="topo">
+      {% if demo %}
+      <div class="demo-faixa">
+        <p class="demo-selo">Modo demonstração · Dados fictícios</p>
+        <div class="demo-faixa-acoes">
+          <button type="button" class="botao pequeno" id="demo-restaurar">Restaurar demonstração</button>
+        </div>
+      </div>
+      {% else %}
       <p class="rotulo">Painel administrativo</p>
+      {% endif %}
     </div>
+
+    {% if demo %}
+    <div class="demo-dica" id="demo-dica" hidden>
+      <p>Explore o painel e teste as configurações. As alterações são temporárias.</p>
+      <button type="button" class="demo-dica-fechar" data-demo-dica-fechar aria-label="Fechar orientação">&times;</button>
+    </div>
+    {% endif %}
 
     <section class="secao ativa" data-painel="visao">
       <header class="secao-cabecalho">
@@ -71,7 +109,7 @@
 
       <div class="metricas" id="metricas-resumo" aria-busy="true">
         <div>
-          <p class="rotulo">Total de alertas</p>
+          <p class="rotulo">Alertas no período</p>
           <p class="metrica" id="kpi-total">—</p>
           <p class="micro" id="kpi-total-detalhe">aguardando dados…</p>
         </div>
@@ -84,11 +122,6 @@
           <p class="rotulo">Taxa de envios após alerta</p>
           <p class="metrica" id="kpi-envio">—</p>
           <p class="micro" id="kpi-envio-detalhe">aguardando dados…</p>
-        </div>
-        <div>
-          <p class="rotulo">Departamentos críticos</p>
-          <p class="metrica" id="kpi-criticos">—</p>
-          <p class="micro" id="kpi-criticos-detalhe">acima da tolerância configurada</p>
         </div>
       </div>
 
@@ -118,12 +151,12 @@
         <section class="bloco-painel">
           <div class="grafico-titulo">
             <div class="grafico-titulo-linha">
-              <h2>Vazamentos evitados</h2>
-              <button type="button" class="info-aba" data-info="vazamentos" aria-label="Sobre Vazamentos evitados">i</button>
+              <h2>Cancelamentos após alertas</h2>
+              <button type="button" class="info-aba" data-info="cancelamentos" aria-label="Sobre Cancelamentos após alertas">i</button>
             </div>
           </div>
-          <div id="grafico-vazamentos" class="grafico-vazamentos">
-            <p class="grafico-vazio">Carregando os vazamentos evitados…</p>
+          <div id="grafico-cancelamentos" class="grafico-cancelamentos">
+            <p class="grafico-vazio">Carregando os cancelamentos…</p>
           </div>
         </section>
         <section class="bloco-painel">
@@ -211,11 +244,14 @@
 
       <div class="barra-ferramentas">
         <div class="campo-busca">
-          <input type="search" id="busca-regras" placeholder="Buscar por nome, departamento ou palavra-chave…" aria-label="Buscar regras" />
+          <input type="search" id="busca-regras" placeholder="Buscar por nome, categoria ou palavra-chave…" aria-label="Buscar regras" />
           <svg class="campo-busca-icone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4 4" /></svg>
         </div>
-        <select id="filtro-area-regras" class="filtro-regras" aria-label="Filtrar regras por departamento">
-          <option value="">Todos os departamentos</option>
+        <select id="filtro-categoria-regras" class="filtro-regras" aria-label="Filtrar regras por categoria">
+          <option value="">Todas as categorias</option>
+          {% for categoria in categorias %}
+          <option value="{{ categoria.slug }}">{{ categoria.nome }}</option>
+          {% endfor %}
         </select>
         <select id="filtro-status-regras" class="filtro-regras" aria-label="Filtrar regras por situação">
           <option value="">Todas as situações</option>
@@ -230,7 +266,7 @@
           <thead>
             <tr>
               <th>Regra</th>
-              <th>Departamento</th>
+              <th>Categoria</th>
               <th>Tipo</th>
               <th>Risco</th>
               <th>Ativa</th>
@@ -275,10 +311,11 @@
           <details class="exportar-menu">
             <summary class="botao marca">Exportar</summary>
             <div class="exportar-opcoes">
-              <a id="exportar-csv" href="{{ url_for('api_exportar_csv') }}">Exportar CSV</a>
-              <a id="exportar-pdf" href="{{ url_for('api_exportar_pdf') }}">Exportar PDF</a>
+              <a id="exportar-csv" href="{{ url_for('demo.exportar_csv') if demo else url_for('api_exportar_csv') }}">Exportar CSV</a>
+              <a id="exportar-pdf" href="{{ url_for('demo.exportar_pdf') if demo else url_for('api_exportar_pdf') }}">Exportar PDF</a>
             </div>
           </details>
+          <button type="button" class="botao perigo" id="limpar-periodo">Excluir por período</button>
           {% if superadmin %}
           <button type="button" class="botao perigo" id="limpar-tudo">Excluir todos os alertas</button>
           {% endif %}
@@ -358,7 +395,7 @@
           <div>
             <h2>Administradores</h2>
           </div>
-          <button type="button" class="botao primario" id="novo-admin"{% if not superadmin %} hidden{% endif %}>Novo administrador</button>
+          <button type="button" class="botao primario" id="novo-admin"{% if not superadmin or demo %} hidden{% endif %}>Novo administrador</button>
         </div>
 
         <div class="tabela-rolagem">
@@ -418,18 +455,18 @@
         </div>
       </header>
 
-      <div class="monitoramento-kpis">
+      <div class="monitoramento-kpis" id="monitoramento-kpis" aria-busy="true">
         <div class="monitoramento-kpi">
           <span class="rotulo">IAs monitoradas ativas</span>
           <strong id="monitoramento-chats" class="monitoramento-valor">
-            <span id="monitoramento-chats-ativas" class="monitoramento-numero">—</span>
+            <span id="monitoramento-chats-ativas" class="monitoramento-numero valor-pendente"></span>
             <span class="monitoramento-valor-de">de</span>
-            <span id="monitoramento-chats-total" class="monitoramento-numero">—</span>
+            <span id="monitoramento-chats-total" class="monitoramento-numero valor-pendente"></span>
           </strong>
         </div>
         <div class="monitoramento-kpi">
           <span class="rotulo">Dispositivos</span>
-          <strong id="monitoramento-dispositivos">—</strong>
+          <strong id="monitoramento-dispositivos" class="valor-pendente"></strong>
         </div>
       </div>
 
@@ -441,16 +478,19 @@
             </div>
             <button type="button" class="info-aba" data-info="codigo" aria-label="Código de conexão">i</button>
           </div>
-          <button type="button" class="botao" id="renovar-token">Renovar código</button>
+          <button type="button" class="botao" id="renovar-token"{% if demo %} hidden{% endif %}>Renovar código</button>
         </div>
 
-        <div class="instalacao-entrega">
+        <div class="instalacao-entrega{% if demo %} demo-indisponivel{% endif %}">
           <div class="codigo-bloco">
-            <code id="instalacao-token" class="codigo-valor" aria-label="Código de conexão protegido">••••••••••••••••</code>
+            <code id="instalacao-token" class="codigo-valor" aria-label="Código de conexão protegido"{% if demo %} hidden{% endif %}>••••••••••••••••</code>
+            {% if demo %}
+            <p class="demo-aviso-codigo">Código de conexão indisponível no modo demonstração.</p>
+            {% endif %}
           </div>
           <div class="instalacao-entrega-acoes">
-            <button type="button" class="botao" id="copiar-token">Copiar código</button>
-            <a class="botao" href="{{ url_for('baixar_extensao_configurada') }}" download>
+            <button type="button" class="botao" id="copiar-token"{% if demo %} hidden{% endif %}>Copiar código</button>
+            <a class="botao" href="{{ url_for('baixar_extensao_configurada') }}" download{% if demo %} hidden{% endif %}>
               Baixar extensão (.zip)
             </a>
           </div>
@@ -523,8 +563,12 @@
 
     <div class="grade-form">
       <label class="campo">
-        <span class="rotulo">Departamento</span>
-        <select id="regra-area" required></select>
+        <span class="rotulo">Categoria</span>
+        <select id="regra-categoria" required>
+          {% for categoria in categorias %}
+          <option value="{{ categoria.slug }}">{{ categoria.nome }}</option>
+          {% endfor %}
+        </select>
       </label>
       <label class="campo">
         <span class="rotulo">Tipo</span>
@@ -548,10 +592,6 @@
           <option value="medio">Médio</option>
           <option value="alto">Alto</option>
         </select>
-      </label>
-      <label class="campo-inline caixa-ativa">
-        <input type="checkbox" id="regra-ativa" checked />
-        <span>Regra ativa</span>
       </label>
     </div>
 
@@ -631,7 +671,6 @@
       <ul class="lista-itens" id="detalhe-itens"></ul>
     </div>
     <div class="dialogo-acoes">
-      <button type="button" class="botao" data-fecha="dialogo-alerta">Fechar</button>
       <button type="button" class="botao perigo" id="detalhe-excluir">Excluir alerta</button>
     </div>
   </div>
@@ -715,9 +754,13 @@
         <input type="date" id="periodo-ate" required />
       </label>
     </div>
+    <p class="micro" id="periodo-contagem" role="status" aria-live="polite"></p>
+    <p class="micro aviso-irreversivel">
+      Esta ação é irreversível: os alertas excluídos não podem ser recuperados.
+    </p>
     <div class="dialogo-acoes">
       <button type="button" class="botao" data-fecha="dialogo-periodo">Cancelar</button>
-      <button type="submit" class="botao perigo">Excluir alertas</button>
+      <button type="submit" class="botao perigo" id="periodo-confirmar" disabled>Excluir alertas</button>
     </div>
   </form>
 </dialog>
@@ -727,5 +770,11 @@
 {% endblock %}
 
 {% block scripts %}
+{% if demo %}
+<script>
+  window.SENTINELA_PAINEL = { base: "/demo", demo: true };
+</script>
+<script src="{{ url_for('static', filename='demo.js') }}?v={{ versao_assets }}" defer></script>
+{% endif %}
 <script src="{{ url_for('static', filename='painel.js') }}?v={{ versao_assets }}" defer></script>
 {% endblock %}

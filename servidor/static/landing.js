@@ -56,12 +56,8 @@
       ponto.className = "lp-tipo-dot " + deteccao.risco;
       var nome = document.createElement("b");
       nome.textContent = deteccao.tipo;
-      var area = document.createElement("span");
-      area.className = "lp-tipo-area";
-      area.textContent = deteccao.area;
       item.appendChild(ponto);
       item.appendChild(nome);
-      item.appendChild(area);
       tipos.appendChild(item);
     });
 
@@ -178,6 +174,9 @@
       document.querySelectorAll(seletor).forEach(function (pai) {
         Array.prototype.forEach.call(pai.children, function (filho, indice) {
           if (filho.classList.contains("lp-marca-dagua")) return;
+          // Os passos têm coreografia própria (linhas em sequência), então não
+          // entram na revelação genérica da seção.
+          if (filho.classList.contains("lp-passos")) return;
           filho.classList.add("aparecer");
           filho.style.setProperty("--atraso", Math.min(indice, 4) * 90 + "ms");
           observador.observe(filho);
@@ -223,9 +222,11 @@
     });
 
     aba.addEventListener("keydown", function (evento) {
+      // A lista é vertical (aria-orientation="vertical"): as setas seguem a
+      // orientação — para cima/para baixo —, não para os lados.
       var proximo = null;
-      if (evento.key === "ArrowRight") proximo = (indice + 1) % abas.length;
-      else if (evento.key === "ArrowLeft") proximo = (indice - 1 + abas.length) % abas.length;
+      if (evento.key === "ArrowDown") proximo = (indice + 1) % abas.length;
+      else if (evento.key === "ArrowUp") proximo = (indice - 1 + abas.length) % abas.length;
       else if (evento.key === "Home") proximo = 0;
       else if (evento.key === "End") proximo = abas.length - 1;
       if (proximo === null) return;
@@ -258,4 +259,116 @@
     window.addEventListener("resize", medirMatriz, { passive: true });
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(medirMatriz);
   }
+
+  // Classificação ilustrativa: a tolerância reclassifica os departamentos de
+  // exemplo na hora, com o mesmo critério do painel — ao menos 3 alertas e
+  // participação de risco alto igual ou acima do limite.
+  var controleTolerancia = document.getElementById("lp-tolerancia");
+  var valorTolerancia = document.getElementById("lp-tolerancia-valor");
+  var linhasSituacao = Array.prototype.slice.call(
+    document.querySelectorAll(".lp-situacao-departamentos li"),
+  );
+  var classificarDepartamentos = function () {
+    var tolerancia = Number(controleTolerancia.value) || 0;
+    valorTolerancia.textContent = tolerancia + "%";
+    linhasSituacao.forEach(function (linha) {
+      var total = Number(linha.getAttribute("data-total")) || 0;
+      var alto = Number(linha.getAttribute("data-alto")) || 0;
+      var selo = linha.querySelector(".lp-departamento-selo");
+      var texto = "Normal";
+      var classe = "lp-estado-normal";
+      if (total < 3) {
+        texto = "Em observação";
+        classe = "lp-estado-observacao";
+      } else if ((alto * 100) / total >= tolerancia) {
+        texto = "Crítico";
+        classe = "lp-estado-critico";
+      }
+      selo.textContent = texto;
+      selo.className = "lp-departamento-selo " + classe;
+    });
+  };
+  if (controleTolerancia) {
+    controleTolerancia.addEventListener("input", classificarDepartamentos);
+    classificarDepartamentos();
+  }
+})();
+
+// Movimento discreto da seção "Do prompt ao registro.": ao entrar na tela, as
+// linhas verdes se preenchem uma depois da outra e cada tela ilustrativa sobe
+// alguns pixels. Sem suporte a IntersectionObserver ou com movimento reduzido,
+// a seção já aparece no estado final.
+(function animarPassos() {
+  "use strict";
+
+  var lista = document.querySelector(".lp-passos");
+  if (!lista || !("IntersectionObserver" in window)) return;
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+  lista.classList.add("lp-passos-oculto");
+
+  var observador = new IntersectionObserver(
+    function (entradas) {
+      entradas.forEach(function (entrada) {
+        if (!entrada.isIntersecting) return;
+        lista.classList.remove("lp-passos-oculto");
+        lista.classList.add("lp-passos-visivel");
+        observador.disconnect();
+      });
+    },
+    { threshold: 0.2 },
+  );
+  observador.observe(lista);
+})();
+
+/**
+ * Sentinela — modal de instalação da extensão.
+ *
+ * O botão "Baixar a extensão" (no hero e no rodapé) abre este diálogo em vez de
+ * iniciar o download direto: o arquivo é um ZIP que precisa ser extraído e
+ * carregado manualmente no navegador. O download só acontece pelo botão dentro
+ * do modal. O <dialog> nativo cuida do foco e do Escape; aqui ficam o retorno
+ * do foco ao botão de origem e o fechamento pelo clique no fundo.
+ */
+(function instalarExtensao() {
+  "use strict";
+
+  var dialogo = document.getElementById("lp-instalacao");
+  if (!dialogo || typeof dialogo.showModal !== "function") return;
+
+  var acionadores = Array.prototype.slice.call(
+    document.querySelectorAll("[data-abrir-instalacao]"),
+  );
+  var origem = null;
+
+  function abrir(evento) {
+    // Evita uma segunda abertura enquanto o modal já está visível.
+    if (dialogo.open) return;
+    origem = evento && evento.currentTarget ? evento.currentTarget : null;
+    dialogo.showModal();
+    var fechar = dialogo.querySelector("[data-fechar-instalacao]");
+    if (fechar) fechar.focus();
+  }
+
+  function fechar() {
+    if (dialogo.open) dialogo.close();
+  }
+
+  acionadores.forEach(function (botao) {
+    botao.addEventListener("click", abrir);
+  });
+
+  dialogo.querySelectorAll("[data-fechar-instalacao]").forEach(function (botao) {
+    botao.addEventListener("click", fechar);
+  });
+
+  // Clique fora da caixa fecha o modal; clique no conteúdo não.
+  dialogo.addEventListener("click", function (evento) {
+    if (evento.target === dialogo) fechar();
+  });
+
+  dialogo.addEventListener("close", function () {
+    if (origem && typeof origem.focus === "function") origem.focus();
+    origem = null;
+  });
 })();

@@ -18,8 +18,10 @@ WORKDIR /app/servidor
 
 EXPOSE 8080
 
-# Cloud Run injeta PORT. Duas instâncias de trabalho com threads atendem
-# centenas de extensões; o banco fica no Neon e o /api/config tem cache curto.
+# Cloud Run injeta PORT. Um único processo com threads atende centenas de
+# extensões e mantém consistentes os controles que vivem em memória (limite de
+# requisições e estado do modo demonstração); o banco fica no Neon e o
+# /api/config tem cache curto. O valor precisa ser o mesmo do render.yaml.
 # Em produção o container exige SENTINELA_SECRET_KEY, SENTINELA_ADMIN_SENHA e
 # SENTINELA_DB_URL; passe-as em runtime (nunca copie segredos para a imagem).
-CMD exec gunicorn --bind :$PORT --workers 2 --threads 4 --timeout 60 --access-logfile - app:app
+CMD exec gunicorn --bind :$PORT --workers 1 --threads 4 --timeout 60 --access-logfile - app:app

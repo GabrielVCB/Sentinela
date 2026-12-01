@@ -10,9 +10,13 @@
   --lp-tinta: #131a17;
   --lp-tinta-suave: #3d4a44;
   --lp-cinza: #65716b;
-  --lp-cinza-claro: #8b958f;
+  /* #8b958f ficava em 2.8:1 sobre a base clara; este tom chega a 5:1. */
+  --lp-cinza-claro: #5f6c66;
   --lp-linha: #dde0d7;
   --lp-linha-forte: #c6cbc0;
+  /* Contorno dos botões secundários: mais definido que a linha, para o
+     botão não se confundir com texto solto sobre a base clara. */
+  --lp-linha-botao: #b4bcae;
   --lp-marca: #01986d;
   --lp-marca-forte: #007a58;
   --lp-marca-clara: #e2f2eb;
@@ -167,31 +171,47 @@ img {
 
 /* ------------------------------- Botões --------------------------------- */
 
-.landing .botao {
+.landing .botao,
+.lp-instalacao .botao {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   min-height: 44px;
   padding: 0 20px;
-  border: 1px solid var(--lp-linha-forte);
+  border: 1px solid var(--lp-linha-botao);
   border-radius: 999px;
-  background: transparent;
+  background: var(--lp-superficie);
   color: var(--lp-tinta);
   font-family: var(--lp-sans);
   font-size: 13px;
   font-weight: 600;
   line-height: 1;
+  box-shadow: 0 1px 2px rgba(13, 22, 18, 0.05);
   cursor: pointer;
-  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease,
+    transform 0.18s ease, box-shadow 0.18s ease;
 }
 
-.landing .botao:hover {
-  border-color: var(--lp-tinta);
-  background: var(--lp-superficie);
+/* Hover único dos botões secundários: o mesmo preenchimento verde suave,
+   contorno da marca e leve elevação dos botões verdes. Vale para "Entrar",
+   "Baixar a extensão" e demais botões de contorno. */
+.landing .botao:hover,
+.lp-instalacao .botao:hover {
+  border-color: var(--lp-marca);
+  background: var(--lp-marca-clara);
+  color: var(--lp-marca-forte);
+  transform: translateY(-1px);
+  box-shadow: 0 14px 28px -22px rgba(1, 152, 109, 0.55);
+}
+
+.landing .botao:active,
+.lp-instalacao .botao:active {
+  transform: none;
 }
 
 .landing .botao:focus-visible,
+.lp-instalacao .botao:focus-visible,
 .lp-aba:focus-visible,
 .lp-demo-exemplos button:focus-visible,
 .lp-faq-item summary:focus-visible {
@@ -254,26 +274,60 @@ img {
   color: var(--lp-marca-forte);
 }
 
-.landing .lp-topo-cta {
-  min-height: 34px;
-  padding: 0 15px;
-  border-color: var(--lp-linha-forte);
-  background: rgba(250, 251, 247, 0.72);
-  color: var(--lp-tinta-suave);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.005em;
+/* A demonstração é a ação principal da página e fica no hero, em destaque.
+   O acesso administrativo permanece discreto no cabeçalho. */
+.lp-hero-acoes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px 18px;
+  margin-top: 32px;
 }
 
-.landing .lp-topo-cta:hover {
-  border-color: rgba(1, 152, 109, 0.36);
-  background: var(--lp-marca-clara);
-  color: var(--lp-marca-forte);
+.landing .botao.lp-hero-demo,
+.lp-instalacao-acoes .botao.lp-instalacao-baixar {
+  min-height: 50px;
+  padding: 0 26px;
+  border-color: var(--lp-marca);
+  background: var(--lp-marca);
+  color: #fff;
+  font-size: 14px;
+  box-shadow: 0 20px 38px -22px rgba(1, 152, 109, 0.85);
+  transition: background 0.18s ease, border-color 0.18s ease, transform 0.18s ease,
+    box-shadow 0.18s ease;
 }
 
-.landing .lp-topo-cta:active {
-  background: #d3ebe1;
-  transform: translateY(1px);
+.landing .botao.lp-hero-demo:hover,
+.lp-instalacao-acoes .botao.lp-instalacao-baixar:hover {
+  border-color: var(--lp-marca-forte);
+  background: var(--lp-marca-forte);
+  color: #fff;
+  transform: translateY(-1px);
+  box-shadow: 0 24px 44px -22px rgba(1, 152, 109, 0.9);
+}
+
+.landing .botao.lp-hero-demo:active,
+.lp-instalacao-acoes .botao.lp-instalacao-baixar:active {
+  background: #06724f;
+  transform: translateY(0);
+}
+
+/* Download da extensão: ação secundária do hero, com a mesma altura da
+   demonstração para as duas ficarem alinhadas. */
+.landing .botao.lp-hero-baixar {
+  min-height: 50px;
+  padding: 0 24px;
+  font-size: 13.5px;
+}
+
+.lp-hero-nota {
+  display: block;
+  margin-top: 16px;
+  font-family: var(--lp-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--lp-cinza);
 }
 
 /* -------------------------------- Hero ---------------------------------- */
@@ -304,7 +358,8 @@ img {
 
 .lp-hero h1 em {
   font-style: italic;
-  color: var(--lp-marca-forte);
+  /* Mesmo tom de repouso do botão "Explorar demonstração". */
+  color: var(--lp-marca);
 }
 
 .lp-entrada {
@@ -435,11 +490,6 @@ img {
   background: var(--lp-alto);
 }
 
-.lp-tipo-area {
-  color: var(--lp-cinza-claro);
-  font-size: 10px;
-}
-
 .lp-demo-mensagem {
   margin-top: 12px;
   font-size: 12.5px;
@@ -530,10 +580,6 @@ img {
   color: #a92b38;
 }
 
-.lp-demo-caixa.demo-alto {
-  border-color: rgba(201, 59, 73, 0.28);
-}
-
 @keyframes lp-entrada {
   from {
     opacity: 0;
@@ -609,7 +655,7 @@ img {
 .lp-entrada,
 .lp-intro-secao,
 .lp-dados-contexto,
-.lp-etapas p,
+.lp-passo > p,
 .lp-painel-descricao,
 .lp-ajuste-parte > p,
 .lp-situacao-texto p,
@@ -627,7 +673,7 @@ img {
   .lp-entrada,
   .lp-intro-secao,
   .lp-dados-contexto,
-  .lp-etapas p,
+  .lp-passo > p,
   .lp-painel-descricao,
   .lp-ajuste-parte > p,
   .lp-situacao-texto p,
@@ -669,6 +715,15 @@ img {
   color: var(--lp-tinta-suave);
 }
 
+/* Fonte do dado de mercado, discreta abaixo do texto. */
+.lp-dado-fonte {
+  display: block;
+  margin-top: 10px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--lp-cinza-claro);
+}
+
 .lp-dados-nota {
   margin-top: clamp(32px, 4vw, 54px);
   padding-top: 24px;
@@ -684,41 +739,414 @@ img {
 
 /* ------------------------------ Como funciona --------------------------- */
 
-.lp-etapas {
+/* Três passos com a mesma estrutura e o mesmo tamanho: linha com ponto,
+   número, tela ilustrativa, título e texto curto. A linha verde atravessa os
+   três passos e termina no último, sem sobra. A seção cabe na altura da tela. */
+.lp-como-funciona {
+  padding-top: clamp(30px, 3.8vh, 52px);
+  padding-bottom: clamp(30px, 3.8vh, 52px);
+}
+
+.lp-cabecalho-passos {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "rotulo"
+    "titulo";
+  row-gap: 10px;
+  margin-bottom: clamp(20px, 2.4vw, 30px);
+}
+
+.lp-passos-trilha {
+  position: relative;
+}
+
+/* O trecho em movimento: apenas um segmento de linha, sem bolinha e sem
+   brilho, que percorre a trilha da esquerda para a direita. A caixa recorta o
+   que passar dos limites da linha. */
+.lp-passos-fluxo {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.lp-passos-fluxo::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -18%;
+  width: 18%;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    rgba(1, 152, 109, 0) 0%,
+    rgba(1, 152, 109, 0.7) 55%,
+    var(--lp-marca) 100%
+  );
+  animation: lp-fluxo 7s linear infinite;
+}
+
+@keyframes lp-fluxo {
+  from {
+    left: -18%;
+  }
+
+  to {
+    left: 100%;
+  }
+}
+
+.lp-passos {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(28px, 4vw, 60px);
+  gap: 0;
+  column-gap: clamp(18px, 2.2vw, 32px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.lp-etapas li {
-  padding-top: 22px;
-  border-top: 1px solid var(--lp-linha-forte);
-  transition: border-color 0.25s ease;
+.lp-passo {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
-.lp-etapa-num {
+/* Segmento do percurso: um por passo. O segmento avança sobre o espaço entre
+   as colunas para a linha ficar contínua e termina na borda do último passo. */
+.lp-passo-linha {
+  position: relative;
   display: block;
-  font-family: var(--lp-mono);
-  font-size: 10.5px;
-  letter-spacing: 0.1em;
-  color: var(--lp-marca-forte);
+  height: 2px;
+  margin-right: calc(-1 * clamp(18px, 2.2vw, 32px));
+  background: var(--lp-linha-forte);
 }
 
-.lp-etapas h3 {
+.lp-passo:last-child .lp-passo-linha {
+  margin-right: 0;
+}
+
+.lp-passo-ponto {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--lp-marca);
+  transform: translate(-1px, -50%);
+}
+
+/* Área visual dos três passos: mesma altura, sem container externo. Cada
+   passo mostra só o seu próprio elemento (campo, aviso ou tabela). */
+.lp-passo-visual {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 10px;
+  height: 230px;
   margin-top: 16px;
-  font-family: var(--lp-serif);
-  font-size: clamp(24px, 2.4vw, 30px);
-  font-weight: 400;
-  line-height: 1.18;
-  letter-spacing: -0.02em;
-  transition: color 0.2s ease;
 }
 
-.lp-etapas p {
-  margin-top: 10px;
-  font-size: 13.5px;
+/* Passo 01: o próprio campo de prompt, com o dado destacado. */
+.lp-campo-prompt {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: hidden;
+  padding: 16px 18px;
+  border: 1px solid var(--lp-linha-forte);
+  border-radius: 12px;
+  background: var(--lp-superficie);
+  font-size: 13px;
   line-height: 1.75;
+  color: var(--lp-tinta-suave);
+}
+
+.lp-campo-prompt > p {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Barra do campo, como a de uma IA: o "+" à esquerda e o envio à direita. */
+.lp-campo-barra {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.lp-campo-direita {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lp-campo-acao,
+.lp-campo-enviar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.lp-campo-acao svg,
+.lp-campo-enviar svg {
+  display: block;
+}
+
+.lp-campo-acao {
+  border: 1px solid var(--lp-linha-forte);
+  background: var(--lp-fundo);
+  color: var(--lp-tinta-suave);
+}
+
+.lp-campo-enviar {
+  background: var(--lp-marca);
+  color: #fff;
+}
+
+.lp-aviso-marca {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: rgba(201, 59, 73, 0.16);
+  color: #a92b38;
+  font-weight: 600;
+}
+
+.lp-aviso-marca-medio {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: rgba(196, 129, 33, 0.18);
+  color: #8d5a12;
+  font-weight: 600;
+}
+
+/* Passo 02: apenas o aviso, no padrão da prévia do topo. As ações ficam
+   fora do alerta, logo abaixo dele. */
+.lp-alerta {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  padding: 14px 16px;
+  border: 1px solid rgba(201, 59, 73, 0.3);
+  border-left: 3px solid var(--lp-alto);
+  border-radius: 10px;
+  background: rgba(201, 59, 73, 0.07);
+}
+
+.lp-alerta-topo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.lp-alerta-nivel {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #a92b38;
+}
+
+.lp-alerta-contagem {
+  font-family: var(--lp-mono);
+  font-size: 9.5px;
   color: var(--lp-cinza);
+}
+
+.lp-alerta-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.lp-alerta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid var(--lp-linha-forte);
+  border-radius: 999px;
+  background: var(--lp-superficie);
+  font-size: 11px;
+  color: var(--lp-tinta-suave);
+}
+
+.lp-alerta-ponto {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lp-alto);
+}
+
+.lp-alerta-ponto-medio {
+  background: var(--lp-medio);
+}
+
+.lp-alerta-mensagem {
+  margin-top: 12px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--lp-tinta);
+}
+
+.lp-acoes-aviso {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.lp-aviso-primario {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: var(--lp-marca);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.lp-aviso-texto {
+  font-size: 11.5px;
+  color: var(--lp-cinza);
+}
+
+/* Selos de risco seguem as cores do painel: vermelho e âmbar, sem verde. */
+.lp-selo {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.6;
+  text-transform: uppercase;
+}
+
+.lp-selo-alto {
+  border-color: rgba(201, 59, 73, 0.34);
+  background: rgba(201, 59, 73, 0.1);
+  color: #a92b38;
+}
+
+.lp-selo-medio {
+  border-color: rgba(201, 130, 22, 0.36);
+  background: rgba(201, 130, 22, 0.11);
+  color: #8a5a0c;
+}
+
+/* Passo 03: a mini tabela do painel, ampliada para preencher a área. */
+.lp-tabela-caixa {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  padding: 12px 16px;
+  overflow: hidden;
+  border: 1px solid var(--lp-linha);
+  border-radius: 12px;
+  background: var(--lp-superficie);
+}
+
+.lp-tabela-caixa table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: var(--lp-tinta-suave);
+}
+
+.lp-tabela-caixa th {
+  padding: 0 6px 9px;
+  border-bottom: 1px solid var(--lp-linha);
+  font-family: var(--lp-sans);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: left;
+  text-transform: uppercase;
+  color: var(--lp-cinza-claro);
+}
+
+.lp-tabela-caixa td {
+  padding: 18px 6px;
+  vertical-align: middle;
+  border-bottom: 1px solid rgba(221, 224, 215, 0.7);
+  white-space: nowrap;
+}
+
+.lp-tabela-caixa tr:last-child td {
+  border-bottom: 0;
+}
+
+.lp-tabela-caixa .lp-selo {
+  font-size: 9px;
+}
+
+.lp-decisao-cancelou {
+  color: var(--lp-marca-forte);
+  font-weight: 600;
+}
+
+.lp-passo > p {
+  margin-top: 16px;
+  font-size: 14px;
+  line-height: 1.72;
+  color: var(--lp-cinza);
+}
+
+/* Movimento discreto: cada tela sobe alguns pixels enquanto a linha segue o
+   seu fluxo contínuo. A classe é aplicada pelo JavaScript; sem ela, tudo já
+   aparece no estado final. */
+.lp-passos-oculto .lp-passo-visual {
+  opacity: 0;
+  transform: translateY(10px);
+}
+
+.lp-passos-visivel .lp-passo:nth-child(1) .lp-passo-visual {
+  transition-delay: 0.3s;
+}
+
+.lp-passos-visivel .lp-passo:nth-child(2) .lp-passo-visual {
+  transition-delay: 0.55s;
+}
+
+.lp-passos-visivel .lp-passo:nth-child(3) .lp-passo-visual {
+  transition-delay: 0.8s;
+}
+
+/* Quem prefere menos movimento vê tudo parado, sem transição. */
+@media (prefers-reduced-motion: reduce) {
+  .lp-passo-visual {
+    transition: none;
+  }
+
+  .lp-passos-fluxo::before {
+    animation: none;
+    display: none;
+  }
+
+  .lp-passos-oculto .lp-passo-visual {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 /* ------------------------------- Matriz --------------------------------- */
@@ -923,13 +1351,16 @@ img {
 .lp-ajuste-corpo {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto auto 1fr;
   border-top: 1px solid var(--lp-linha-forte);
 }
 
 .lp-ajuste-parte {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+  justify-items: start;
   padding-top: clamp(18px, 2vw, 28px);
 }
 
@@ -953,7 +1384,7 @@ img {
 
 .lp-ajuste-parte > p {
   max-width: none;
-  margin-top: 12px;
+  margin-top: 18px;
   font-size: 15px;
   line-height: 1.72;
   text-align: left;
@@ -996,7 +1427,7 @@ img {
   display: flex;
   align-items: center;
   gap: 11px;
-  padding: clamp(16px, 2vw, 24px) 0;
+  padding: clamp(19px, 2.3vw, 27px) 0;
   border-bottom: 1px solid var(--lp-linha);
   font-size: 15px;
   line-height: 1.45;
@@ -1036,84 +1467,30 @@ img {
   color: var(--lp-alto);
 }
 
-/* Resultado do exemplo: superfície clara com barra lateral vermelha, rótulo
-   miúdo e a frase na cor padrão. O destaque cromático fica só na palavra que
-   nomeia o nível, para não tingir a frase inteira. */
-.lp-gravidade-resultado {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  margin-top: clamp(16px, 1.8vw, 22px);
-  padding: clamp(14px, 1.5vw, 18px) clamp(16px, 1.7vw, 20px);
-  padding-left: clamp(20px, 2.2vw, 26px);
-  border: 1px solid var(--lp-linha);
-  border-radius: 10px;
-  background-color: var(--lp-superficie);
-  background-image: linear-gradient(
-    90deg,
-    rgba(201, 59, 73, 0.06),
-    rgba(201, 59, 73, 0) 42%
-  );
-}
-
-.lp-gravidade-resultado::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  width: 3px;
-  border-radius: 10px 0 0 10px;
-  background: var(--lp-alto);
-}
-
-.lp-gravidade-resultado-rotulo {
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--lp-cinza-claro);
-}
-
-/* A frase de resultado segue o mesmo padrão do texto da seção: sans, 15px e
-   peso normal; o vermelho e a espessura marcam só o nível, sem trocar a
-   família tipográfica nem ampliar o corpo. */
-.lp-gravidade-resultado b {
-  font-family: var(--lp-sans);
-  font-size: 15px;
-  font-weight: 400;
-  line-height: 1.45;
-  letter-spacing: normal;
-  color: var(--lp-tinta);
-}
-
-.lp-gravidade-destaque {
-  font-weight: 600;
-  color: var(--lp-alto);
-}
-
+/* Os cinco tópicos seguem a leitura de cima para baixo, numa única coluna de
+   separadores finos. Os espaçamentos internos foram ajustados para que a
+   lista empilhada caiba na mesma altura da coluna ao lado. */
 .lp-ajuste-lista {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   width: 100%;
-  margin-top: clamp(26px, 4vh, 44px);
+  margin-top: clamp(16px, 2.2vh, 24px);
   border-top: 1px solid var(--lp-linha);
 }
 
 .lp-ajuste-lista li {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: clamp(14px, 1.9vw, 22px) 0;
+  gap: 1px;
+  padding: clamp(8px, 1vw, 11px) 0;
   border-bottom: 1px solid var(--lp-linha);
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: 13px;
+  line-height: 1.5;
   color: var(--lp-cinza);
 }
 
 .lp-ajuste-lista b {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--lp-tinta);
 }
@@ -1645,10 +2022,12 @@ img {
   color: #fff;
 }
 
+/* "Enviou mesmo assim" usa o mesmo tom de alerta crítico dos selos
+   departamentais (.lp-estado-critico). */
 .lp-leitura-enviado {
   justify-content: flex-end;
   padding-right: 20px;
-  background: #6a736e;
+  background: #c93b49;
   color: #fff;
 }
 
@@ -1695,7 +2074,7 @@ img {
 }
 
 .lp-ponto-enviado {
-  background: #8b948f;
+  background: #c93b49;
 }
 
 .lp-situacao {
@@ -1735,35 +2114,115 @@ img {
   color: #7c8c84;
 }
 
-.lp-situacao-estados {
+/* Controle de tolerância: muda a classificação dos departamentos de exemplo
+   na hora, com o mesmo critério do painel. */
+.lp-tolerancia {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 }
 
-.lp-situacao-estados li {
-  padding: 14px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-top-width: 4px;
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.24);
-  font-size: 12px;
+.lp-tolerancia-rotulo {
+  font-size: 9.5px;
   font-weight: 600;
-  line-height: 1.4;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #8b9a92;
+  cursor: pointer;
+}
+
+.lp-tolerancia-controle {
+  width: 100%;
+  height: 18px;
+  margin: 0;
+  accent-color: #0fb388;
+  cursor: pointer;
+}
+
+/* Ao clicar na barra, nenhuma moldura aparece em volta dela: o foco é
+   indicado apenas pelo realce do rótulo e do valor. O seletor também anula o
+   contorno interno que o painel aplica a todo input em foco. */
+.lp-tolerancia-controle:focus,
+.lp-tolerancia-controle:focus-visible {
+  outline: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.lp-tolerancia:focus-within .lp-tolerancia-rotulo {
+  color: #dff3ea;
+}
+
+.lp-tolerancia:focus-within .lp-tolerancia-valor {
+  color: #6fd7b8;
+}
+
+.lp-tolerancia-valor {
+  min-width: 34px;
+  font-family: var(--lp-mono);
+  font-size: 11px;
+  text-align: right;
   color: #e8eee9;
+}
+
+.lp-situacao-departamentos {
+  display: flex;
+  flex-direction: column;
+}
+
+.lp-situacao-departamentos li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.lp-departamento-nome {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #e8eee9;
+}
+
+.lp-departamento-taxa {
+  font-size: 10.5px;
+  color: #8b9a92;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lp-departamento-selo {
+  min-width: 84px;
+  padding: 3px 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.3;
   text-align: center;
+  transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
 }
 
-.lp-situacao-estados li.lp-estado-normal {
-  border-top-color: #0fb388;
+.lp-departamento-selo.lp-estado-normal {
+  border-color: rgba(77, 196, 161, 0.34);
+  background: rgba(1, 152, 109, 0.14);
+  color: #6fd7b8;
 }
 
-.lp-situacao-estados li.lp-estado-observacao {
-  border-top-color: #e0a92b;
+.lp-departamento-selo.lp-estado-observacao {
+  border-color: rgba(224, 169, 43, 0.36);
+  background: rgba(224, 169, 43, 0.12);
+  color: #e6b95b;
 }
 
-.lp-situacao-estados li.lp-estado-critico {
-  border-top-color: #c93b49;
+.lp-departamento-selo.lp-estado-critico {
+  border-color: rgba(201, 59, 73, 0.42);
+  background: rgba(201, 59, 73, 0.14);
+  color: #e47983;
 }
 
 /* ------------------------------ Encerramento ---------------------------- */
@@ -2058,10 +2517,6 @@ img {
   border-top-color: var(--lp-marca);
 }
 
-.lp-etapas li:hover {
-  border-top-color: var(--lp-marca);
-}
-
 .lp-perspectivas article {
   transition: border-color 0.2s ease;
 }
@@ -2207,10 +2662,6 @@ img {
     gap: 26px;
   }
 
-  .lp-etapas {
-    gap: 28px;
-  }
-
   .lp-matriz-corpo {
     grid-template-columns: minmax(0, 1fr);
     gap: 20px;
@@ -2251,6 +2702,15 @@ img {
 
   .lp-ajuste-corpo {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+  }
+
+  .lp-ajuste-parte {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    grid-row: auto;
+    grid-template-rows: none;
   }
 
   .lp-ajuste-parte:first-child {
@@ -2311,28 +2771,26 @@ img {
 }
 
 @media (max-width: 760px) {
-  .lp-etapas {
+  /* No mobile os passos descem em sequência, cada um com a sua linha. */
+  .lp-passos {
     grid-template-columns: minmax(0, 1fr);
-    gap: 0;
+    row-gap: 26px;
   }
 
-  .lp-etapas li {
-    padding: 22px 0;
-    border-top: 0;
-    border-bottom: 1px solid var(--lp-linha);
+  .lp-passo {
+    padding-right: 0;
   }
 
-  .lp-etapas li:first-child {
-    border-top: 1px solid var(--lp-linha-forte);
+  /* Empilhados, cada passo tem a sua própria linha: sem avanço lateral. */
+  .lp-passo-linha {
+    margin-right: 0;
   }
 
-  .lp-etapas li:last-child {
-    border-bottom: 0;
+  .lp-passo-visual {
+    height: auto;
+    min-height: 210px;
   }
 
-  .lp-etapas p {
-    max-width: 58ch;
-  }
 }
 
 @media (max-width: 620px) {
@@ -2348,12 +2806,6 @@ img {
 
   .lp-topo-linha {
     gap: 12px;
-  }
-
-  .landing .lp-topo-cta {
-    min-height: 34px;
-    padding: 0 13px;
-    font-size: 11.5px;
   }
 
   .lp-logo {
@@ -2457,11 +2909,6 @@ img {
 
   .lp-dados-nota {
     margin-top: 28px;
-  }
-
-  .lp-etapas h3 {
-    font-size: 22px;
-    margin-top: 10px;
   }
 
   .lp-painel-area {
@@ -2620,5 +3067,255 @@ img {
   .lp-rodape-colunas {
     flex-wrap: wrap;
     gap: 32px 48px;
+  }
+}
+
+/* Bloco de tolerância em telas estreitas: rótulo na linha própria e a taxa
+   do departamento abaixo do nome, para o selo continuar legível. */
+@media (max-width: 620px) {
+  .lp-tolerancia {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .lp-tolerancia-rotulo {
+    grid-column: 1 / -1;
+  }
+
+  .lp-situacao-departamentos li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+
+  .lp-departamento-taxa {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: start;
+  }
+
+  .lp-departamento-selo {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+}
+
+/* --------------------------- Ações do topo ------------------------------ */
+
+/* O caminho para a demonstração é a ação principal; o acesso administrativo
+   continua disponível, discreto, ao lado. */
+.lp-topo-acoes {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+/* Acesso administrativo: secundário, com contorno discreto. */
+.landing .botao.lp-topo-entrar {
+  min-height: 34px;
+  padding: 0 16px;
+  border-color: var(--lp-linha-botao);
+  background: var(--lp-superficie);
+  color: var(--lp-tinta-suave);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.landing .botao.lp-topo-entrar:hover {
+  border-color: var(--lp-marca);
+  background: var(--lp-marca-clara);
+  color: var(--lp-marca-forte);
+  /* Só a cor muda no hover: o botão do topo não sobe nem projeta sombra. */
+  transform: none;
+  box-shadow: 0 1px 2px rgba(13, 22, 18, 0.05);
+}
+
+@media (max-width: 900px) {
+  .landing .botao.lp-topo-entrar {
+    min-height: 32px;
+    padding: 0 13px;
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing .botao.lp-hero-demo,
+  .landing .botao.lp-hero-demo:hover {
+    transition: none;
+    transform: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .lp-hero-acoes {
+    margin-top: 26px;
+  }
+
+  .landing .botao.lp-hero-demo {
+    width: 100%;
+    padding: 0 20px;
+  }
+
+  .landing .botao.lp-hero-baixar {
+    width: 100%;
+  }
+}
+
+/* Instalação da extensão — modal associado ao botão "Baixar a extensão".
+   Mantém a identidade da landing (base clara, verde da marca) e cobre o fundo
+   com um véu discreto. O <dialog> nativo concentra foco e Escape. */
+.lp-instalacao {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  padding: 0;
+  border: 1px solid var(--lp-linha);
+  background: var(--lp-superficie);
+  color: var(--lp-tinta);
+  font-family: var(--lp-sans);
+  box-shadow: 0 28px 70px rgba(13, 22, 18, 0.22);
+  overflow: auto;
+}
+
+.lp-instalacao::backdrop {
+  background: rgba(13, 22, 18, 0.44);
+}
+
+.lp-instalacao-caixa {
+  position: relative;
+  padding: 30px 30px 26px;
+}
+
+.lp-instalacao-caixa .rotulo {
+  color: var(--lp-marca-forte);
+}
+
+/* Mesma forma editorial dos títulos de seção da landing — rótulo e serifada
+   com entrelinha curta —, apenas ajustada à largura do diálogo. */
+.lp-instalacao-cabecalho h2 {
+  margin-top: 8px;
+  max-width: 22ch;
+  font-family: var(--lp-serif);
+  font-weight: 400;
+  font-size: clamp(26px, 4.2vw, 34px);
+  line-height: 1.08;
+  letter-spacing: -0.032em;
+}
+
+.lp-instalacao-passos {
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: passo-instalacao;
+  display: grid;
+  gap: 10px;
+}
+
+.lp-instalacao-passos li {
+  position: relative;
+  padding-left: 32px;
+  font-size: 13.5px;
+  color: var(--lp-tinta-suave);
+  counter-increment: passo-instalacao;
+}
+
+.lp-instalacao-passos li::before {
+  content: counter(passo-instalacao);
+  position: absolute;
+  left: 0;
+  top: -1px;
+  width: 21px;
+  height: 21px;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--lp-marca) 32%, var(--lp-linha));
+  border-radius: 50%;
+  color: var(--lp-marca-forte);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lp-instalacao-passos code {
+  font-family: var(--lp-mono);
+  font-size: 12px;
+  padding: 1px 5px;
+  background: var(--lp-superficie-2);
+  border-radius: 3px;
+  color: var(--lp-tinta);
+}
+
+.lp-instalacao-passos b {
+  color: var(--lp-tinta);
+  font-weight: 600;
+}
+
+.lp-instalacao-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 18px;
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--lp-linha);
+}
+
+.lp-instalacao-fechar {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--lp-cinza);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lp-instalacao-fechar:hover {
+  background: var(--lp-superficie-2);
+  color: var(--lp-tinta);
+}
+
+.lp-instalacao-fechar:focus-visible,
+.lp-instalacao-acoes .botao:focus-visible,
+.lp-rodape-botao:focus-visible,
+.lp-rodape-github:focus-visible,
+.lp-rodape-download:focus-visible,
+.lp-hero-baixar:focus-visible {
+  outline: 2px solid var(--lp-marca-forte);
+  outline-offset: 2px;
+}
+
+/* O botão do rodapé mantém a mesma aparência dos links ao lado. */
+.lp-rodape-botao {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--lp-tinta-suave);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.16s ease;
+}
+
+.lp-rodape-botao:hover {
+  color: var(--lp-marca-forte);
+}
+
+.lp-rodape-github {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+@media (max-width: 520px) {
+  .lp-instalacao-caixa {
+    padding: 26px 20px 22px;
+  }
+
+  .lp-instalacao-acoes .botao {
+    flex: 1 1 100%;
   }
 }

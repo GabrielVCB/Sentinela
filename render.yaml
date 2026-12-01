@@ -1,6 +1,6 @@
 # Caminho de custo zero: Render + Neon + UptimeRobot.
-# Passo a passo completo em DEPLOY.md. O Dockerfile continua disponível
-# para quem quiser Cloud Run ou outra plataforma de containers.
+# O Dockerfile continua disponível para quem quiser Cloud Run ou outra
+# plataforma de containers.
 #
 # Sentinela — publicação na Render (https://render.com), plano gratuito.
 #

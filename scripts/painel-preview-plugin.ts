@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import type { Plugin } from "vite";
 
@@ -20,6 +21,36 @@ export function painelPreviewPlugin(): Plugin {
 
       const raiz = process.cwd();
       const script = path.resolve(raiz, "scripts", "preview_panel.py");
+
+      // Os links do README apontam para `./public/...`, o caminho correto no
+      // GitHub. No preview o Vite publica a pasta `public/` na raiz, então
+      // `/public/sentinela-extensao.zip` caía em 404. Este middleware responde
+      // esse caminho com o arquivo real, sem duplicar os binários.
+      const pastaPublica = path.resolve(raiz, "public");
+      servidor.middlewares.use((requisicao, resposta, proximo) => {
+        const caminho = decodeURIComponent((requisicao.url || "").split("?")[0]);
+        if (!caminho.startsWith("/public/") || !caminho.endsWith(".zip")) {
+          proximo();
+          return;
+        }
+        const arquivo = path.resolve(pastaPublica, caminho.slice("/public/".length));
+        if (!arquivo.startsWith(pastaPublica + path.sep)) {
+          proximo();
+          return;
+        }
+        fs.readFile(arquivo, (erro, dados) => {
+          if (erro) {
+            proximo();
+            return;
+          }
+          resposta.setHeader("Content-Type", "application/zip");
+          resposta.setHeader(
+            "Content-Disposition",
+            `attachment; filename="${path.basename(arquivo)}"`,
+          );
+          resposta.end(dados);
+        });
+      });
 
       processo = spawn("python3", [script], {
         cwd: raiz,

@@ -298,6 +298,7 @@
     sincronizacaoTimer: null,
     limpandoPrompt: null,
     promptVazioEm: 0,
+    timerAjudaEnvio: null,
     textoIgnorado: "",
     ignorarTextoAte: 0,
     tema: "claro",
@@ -784,6 +785,156 @@
     }, 120);
   }
 
+  /**
+   * Mensagens da própria IA (e o código que elas mostram) não são a caixa de
+   * entrada. No ChatGPT os blocos de código da resposta podem ser editáveis,
+   * então `div[contenteditable]` sozinho apontava para a mensagem e o aviso
+   * aparecia lendo o código devolvido pelo chat.
+   */
+  var REGIOES_DE_MENSAGEM = [
+    "[data-message-author-role]",
+    "[data-testid*='conversation-turn']",
+    "[data-testid*='code-block']",
+    "article",
+    "pre",
+    "code",
+    ".markdown",
+    "[class*='markdown']",
+    ".cm-content",
+    ".cm-editor",
+  ];
+
+  /**
+   * Documentos, artefatos e editores de código abertos na mesma aba também são
+   * áreas editáveis. Eles não são o prompt do colaborador: o aviso não deve
+   * ler esse conteúdo nem aparecer sobre um "entregável".
+   */
+  var REGIOES_DE_DOCUMENTO = [
+    "[data-testid*='artifact' i]",
+    "[data-testid*='canvas' i]",
+    "[data-testid*='document' i]",
+    "[class*='artifact' i]",
+    "[class~='canvas']",
+    "[aria-label*='artifact' i]",
+    "[aria-label*='artefato' i]",
+    ".monaco-editor",
+    ".cm-editor",
+    ".cm-content",
+  ];
+
+  function emRegiaoDeDocumento(elemento) {
+    var no = elemento;
+    var passos = 0;
+    while (no && no.nodeType === 1 && passos < 40) {
+      for (var i = 0; i < REGIOES_DE_DOCUMENTO.length; i++) {
+        try {
+          if (no.matches(REGIOES_DE_DOCUMENTO[i])) return true;
+        } catch (erro) {
+          /* seletor sem suporte: segue para o próximo */
+        }
+      }
+      no = paiNoDom(no);
+      passos++;
+    }
+    return false;
+  }
+
+  function paiNoDom(elemento) {
+    if (elemento.parentElement) return elemento.parentElement;
+    var raiz = elemento.getRootNode ? elemento.getRootNode() : null;
+    return raiz && raiz.host ? raiz.host : null;
+  }
+
+  /** Sobe a árvore (inclusive Shadow DOM) procurando uma região de mensagem. */
+  function emRegiaoDeMensagem(elemento) {
+    var no = elemento;
+    var passos = 0;
+    while (no && no.nodeType === 1 && passos < 40) {
+      for (var i = 0; i < REGIOES_DE_MENSAGEM.length; i++) {
+        try {
+          if (no.matches(REGIOES_DE_MENSAGEM[i])) return true;
+        } catch (erro) {
+          /* seletor sem suporte: segue para o próximo */
+        }
+      }
+      no = paiNoDom(no);
+      passos++;
+    }
+    return false;
+  }
+
+  /** A caixa de entrada precisa aceitar digitação agora. */
+  function aceitaDigitacao(elemento) {
+    if (!elemento) return false;
+    if (elemento.tagName === "TEXTAREA" || elemento.tagName === "INPUT") {
+      return !elemento.readOnly && !elemento.disabled;
+    }
+    return elemento.isContentEditable === true;
+  }
+
+  /**
+   * Um campo válido é editável e não pertence a uma mensagem da IA nem a um
+   * documento/artefato aberto ao lado do chat.
+   */
+  function campoValido(elemento) {
+    if (!elemento || elemento.nodeType !== 1) return false;
+    if (emRegiaoDeMensagem(elemento)) return false;
+    if (emRegiaoDeDocumento(elemento)) return false;
+    return aceitaDigitacao(elemento);
+  }
+
+  var ROTULO_DE_PROMPT =
+    /prompt|mensagem|message|pergunt|ask|digite|escreva|type your|reply|responda|enviar|chat/i;
+
+  function rotuloDoCampo(elemento) {
+    return [
+      elemento.getAttribute("placeholder"),
+      elemento.getAttribute("aria-label"),
+      elemento.getAttribute("data-placeholder"),
+      elemento.getAttribute("title"),
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  /** O compositor do chat fica ao lado do botão que envia a mensagem. */
+  function temBotaoDeEnvioPerto(elemento) {
+    var no = elemento;
+    var passos = 0;
+    while (no && no.nodeType === 1 && no !== document.body && passos < 6) {
+      var botoes = [];
+      try {
+        botoes = no.querySelectorAll(
+          'button[type="submit"], button[aria-label*="send" i], ' +
+            'button[aria-label*="enviar" i], button[data-testid*="send" i], ' +
+            'button[title*="send" i], button[title*="enviar" i]',
+        );
+      } catch (erro) {
+        botoes = [];
+      }
+      for (var i = 0; i < botoes.length; i++) {
+        if (elementoVisivel(botoes[i])) return true;
+      }
+      no = paiNoDom(no);
+      passos++;
+    }
+    return false;
+  }
+
+  /**
+   * Confirma que a área editável é a caixa de prompt: fica em um formulário,
+   * tem rótulo de mensagem ou convive com o botão de envio. Sem esse sinal, o
+   * aviso não é montado — documentos, planilhas e editores de código abertos
+   * na mesma página ficam de fora.
+   */
+  function parecePrompt(elemento) {
+    if (!elemento) return false;
+    if (emRegiaoDeDocumento(elemento)) return false;
+    if (elemento.closest("form")) return true;
+    if (ROTULO_DE_PROMPT.test(rotuloDoCampo(elemento))) return true;
+    return temBotaoDeEnvioPerto(elemento);
+  }
+
   function elementoVisivel(elemento) {
     if (!elemento) return false;
     var retangulo = elemento.getBoundingClientRect();
@@ -852,12 +1003,14 @@
     if (!alvo || alvo === document.body || !alvo.matches) return null;
     if (
       alvo.matches('textarea, [contenteditable="true"], [role="textbox"]') &&
-      elementoVisivel(alvo)
+      elementoVisivel(alvo) &&
+      campoValido(alvo) &&
+      parecePrompt(alvo)
     ) {
       return alvo;
     }
     var pai = alvo.closest('[contenteditable="true"], [role="textbox"]');
-    if (pai && elementoVisivel(pai)) return pai;
+    if (pai && elementoVisivel(pai) && campoValido(pai) && parecePrompt(pai)) return pai;
     return null;
   }
 
@@ -874,12 +1027,16 @@
     return conteudo.trim() ? conteudo : texto;
   }
 
-  function escolherCampo(candidatos) {
+  function escolherCampo(candidatos, exigirPrompt) {
     var escolhido = null;
     var melhor = -Infinity;
     for (var i = 0; i < candidatos.length; i++) {
       var elemento = candidatos[i];
       if (!elementoVisivel(elemento)) continue;
+      if (!campoValido(elemento)) continue;
+      // Em uma varredura genérica só entra quem se comporta como prompt.
+      var ehPrompt = parecePrompt(elemento);
+      if (exigirPrompt && !ehPrompt) continue;
       // Ao anexar imagem, alguns sites criam um campo de legenda no rodapé.
       // Se escolhêssemos só o candidato mais abaixo, o texto do prompt seria
       // ignorado. Preferimos quem já tem texto e, depois, a maior área visível.
@@ -891,6 +1048,7 @@
       // no rodapé, longe da caixa de prompt.
       var naJanela = retangulo.bottom > 0 && retangulo.top < window.innerHeight;
       var pontuacao =
+        (ehPrompt ? 1e14 : 0) +
         (naJanela ? 1e13 : 0) +
         (temTexto ? 1e12 : 0) +
         Math.min(area, 1e9) +
@@ -901,6 +1059,29 @@
       }
     }
     return escolhido;
+  }
+
+  // O popup mostra "Campo de entrada não identificado nesta página" quando a
+  // IA está autorizada mas o compositor não foi encontrado. A mensagem só é
+  // enviada em páginas monitoradas e só quando o estado muda, para não inundar
+  // o service worker a cada varredura.
+  var ultimoEstadoCampo = null;
+
+  function informarEstadoCampo(encontrado) {
+    var site = estado.site;
+    if (!site) return;
+    var chave = String(site.id || site.nome || "") + "|" + (encontrado ? "ok" : "sem-campo");
+    if (chave === ultimoEstadoCampo) return;
+    ultimoEstadoCampo = chave;
+    try {
+      chrome.runtime.sendMessage({
+        tipo: "ESTADO_CAMPO",
+        encontrado: Boolean(encontrado),
+        site: site.nome || "",
+      });
+    } catch (erro) {
+      /* extensão recarregada: o service worker volta a perguntar depois */
+    }
   }
 
   function localizarCampo() {
@@ -942,14 +1123,26 @@
     // Se o site mudou os seletores, ainda encontra o editor visível pelo
     // próprio papel do elemento — inclusive um rascunho que não está focado.
     if (!escolhido) {
-      escolhido = escolherCampo(
-        consultarCampo('textarea, [contenteditable="true"], [role="textbox"]'),
+      var genericos = consultarCampo(
+        'textarea, [contenteditable="true"], [role="textbox"]',
       );
+      escolhido = escolherCampo(genericos, true);
+      if (!escolhido) {
+        // Sem nenhum sinal de compositor, aceita apenas quando existe uma
+        // única área editável na página: aí ela só pode ser o prompt.
+        var validos = genericos.filter(function (elemento) {
+          return elementoVisivel(elemento) && campoValido(elemento);
+        });
+        if (validos.length === 1) escolhido = validos[0];
+      }
     }
     if (!escolhido) escolhido = campoAtivo();
 
+    if (escolhido && !campoValido(escolhido)) escolhido = null;
+
     if (!escolhido) {
       estado.campo = null;
+      informarEstadoCampo(false);
       agendarPosicao();
       return;
     }
@@ -957,6 +1150,7 @@
     if (escolhido !== estado.campo) {
       var trocou = estado.campo !== null;
       estado.campo = escolhido;
+      informarEstadoCampo(true);
       // O compositor pode já conter um print/PDF restaurado pela própria IA.
       capturarAnexosExistentes();
       if (trocou) {
@@ -1372,6 +1566,19 @@
     ":host([data-tema=\"escuro\"]) .modal h2{color:#f0f5f2;}",
     ":host([data-tema=\"escuro\"]) .modal p,",
     ":host([data-tema=\"escuro\"]) .modal li{color:#cfd8d3;}",
+    // Aviso discreto de orientação (envio manual) — fora do fluxo do banner.
+    ".aviso-envio{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);",
+    "z-index:2147483647;pointer-events:auto;display:flex;align-items:flex-start;gap:10px;",
+    "max-width:min(420px,calc(100vw - 24px));padding:11px 12px 11px 14px;",
+    "background:rgba(253,253,251,.97);border:1px solid rgba(27,27,26,.14);",
+    "border-left:3px solid #f59e0b;border-radius:12px;",
+    "box-shadow:0 18px 44px rgba(16,16,15,.18);font-size:11.5px;line-height:17px;color:#2a2a28;}",
+    ".aviso-envio p{margin:0;}",
+    ".aviso-envio button{appearance:none;border:0;background:transparent;color:#8a8a84;",
+    "font-size:14px;line-height:1;padding:0 2px;cursor:pointer;}",
+    ".aviso-envio button:hover{color:#1b1b1a;}",
+    ":host([data-tema=\"escuro\"]) .aviso-envio{background:rgba(24,26,25,.96);",
+    "border-color:rgba(255,255,255,.14);color:#eef2ef;}",
     "@media (prefers-reduced-motion: reduce){.painel,.painel.saindo,.overlay,.modal{",
     "animation:none!important;}}",
   ].join("");
@@ -1583,12 +1790,8 @@
         var tipo = document.createElement("b");
         tipo.textContent = deteccao.tipo;
         tipo.style.fontWeight = "600";
-        var area = document.createElement("span");
-        area.className = "area";
-        area.textContent = deteccao.area;
         item.appendChild(valor);
         item.appendChild(tipo);
-        item.appendChild(area);
         lista.appendChild(item);
       });
       conteudo.appendChild(lista);
@@ -1800,7 +2003,8 @@
       var item = document.createElement("li");
       item.appendChild(document.createTextNode(deteccao.tipo));
       var meta = document.createElement("span");
-      meta.textContent = deteccao.area + " · " + ROTULOS[deteccao.risco];
+      // A regra é global: o aviso mostra apenas o nível de risco.
+      meta.textContent = ROTULOS[deteccao.risco];
       item.appendChild(meta);
       lista.appendChild(item);
     });
@@ -1843,7 +2047,10 @@
     enviar.className = "acao primario";
     enviar.textContent = "Enviar mesmo assim";
     enviar.addEventListener("click", function () {
-      // Registra antes de liberar o envio: a página pode navegar em seguida.
+      // Registra a decisão antes de liberar o envio: a página pode navegar em
+      // seguida. A decisão ("enviou") e a execução da ação são coisas distintas:
+      // se o envio automático não concluir, o colaborador é orientado a enviar
+      // manualmente, sem que o registro mude de significado.
       registrar("enviou", estado.snapshotPendente || criarSnapshot(estado.analise));
       estado.snapshotPendente = null;
       fecharModal();
@@ -1854,7 +2061,7 @@
         estado.permitirEnvio = false;
         estado.bannerOculto = true;
         renderizarBanner();
-      }, 1600);
+      }, 6000);
     });
 
     acoes.appendChild(cancelar);
@@ -1873,27 +2080,136 @@
     });
   }
 
+  /**
+   * Aviso discreto com a orientação de envio manual. Aparece só quando o envio
+   * automático não pôde ser concluído; não substitui o alerta nem registra
+   * nada além do que já foi registrado na decisão.
+   */
+  function mostrarAjudaEnvio() {
+    if (!estado.shadow) return;
+    var anterior = estado.shadow.querySelector(".aviso-envio");
+    if (anterior) anterior.remove();
+
+    var aviso = document.createElement("div");
+    aviso.className = "aviso-envio";
+    aviso.setAttribute("role", "status");
+    aviso.setAttribute("aria-live", "polite");
+
+    var texto = document.createElement("p");
+    texto.textContent =
+      "Não foi possível enviar automaticamente. Sua mensagem continua no campo: " +
+      "pressione Enter ou clique no botão de enviar para concluir.";
+
+    var fechar = document.createElement("button");
+    fechar.type = "button";
+    fechar.textContent = "×";
+    fechar.setAttribute("aria-label", "Fechar aviso");
+    fechar.addEventListener("click", function () {
+      aviso.remove();
+    });
+
+    aviso.appendChild(texto);
+    aviso.appendChild(fechar);
+    estado.shadow.appendChild(aviso);
+    estado.host.style.display = "block";
+
+    clearTimeout(estado.timerAjudaEnvio);
+    estado.timerAjudaEnvio = setTimeout(function () {
+      if (aviso.isConnected) aviso.remove();
+    }, 14000);
+  }
+
+  /** Botão de envio visível agora, mesmo que o nó original tenha sido trocado. */
+  function botaoDeEnvioAtual() {
+    if (!estado.site) return null;
+    var seletores = estado.site.enviar || [];
+    for (var i = 0; i < seletores.length; i++) {
+      var encontrados = consultarCampo(seletores[i]);
+      for (var n = 0; n < encontrados.length; n++) {
+        if (elementoVisivel(encontrados[n])) return encontrados[n];
+      }
+    }
+    return null;
+  }
+
+  function botaoApto(botao) {
+    if (!botao) return false;
+    if (botao.disabled) return false;
+    if (botao.getAttribute("aria-disabled") === "true") return false;
+    return elementoVisivel(botao);
+  }
+
+  /**
+   * Aciona o envio uma única vez. Prefere requestSubmit (dispara o evento de
+   * formulário como um clique real no botão de submit) e, fora de formulário,
+   * usa click(). Não há repetição em sequência: se a ação não concluir, o
+   * colaborador recebe a orientação de enviar manualmente.
+   */
+  function acionarEnvio(botao) {
+    if (!botao) return false;
+    try {
+      var formulario = botao.form || (botao.closest ? botao.closest("form") : null);
+      if (formulario && typeof formulario.requestSubmit === "function") {
+        formulario.requestSubmit(botao);
+        return true;
+      }
+      botao.click();
+      return true;
+    } catch (erro) {
+      console.warn("[Sentinela] não foi possível acionar o envio:", erro);
+      return false;
+    }
+  }
+
   function reenviarAcaoOriginal() {
     if (!estado.permitirEnvio) return;
-    try {
-      if (estado.ultimoBotao && estado.ultimoBotao.isConnected) {
-        estado.ultimoBotao.click();
+    var textoAntes = lerTexto();
+
+    // O botão pode ter sido renderizado de novo enquanto o modal estava
+    // aberto: resolve o nó atual em vez de confiar só na referência antiga.
+    var botao =
+      estado.ultimoBotao && estado.ultimoBotao.isConnected
+        ? estado.ultimoBotao
+        : botaoDeEnvioAtual();
+
+    if (!botaoApto(botao)) {
+      // Um botão desabilitado costuma ficar apto em poucos instantes (o site
+      // habilita depois de processar o texto). Espera uma vez, sem repetir.
+      setTimeout(function () {
+        if (!estado.permitirEnvio) return;
+        var tentativa = botaoApto(botao) ? botao : botaoDeEnvioAtual();
+        if (!acionarEnvio(tentativa)) {
+          mostrarAjudaEnvio();
+          return;
+        }
+        verificarEnvio(textoAntes);
+      }, 320);
+      return;
+    }
+
+    if (!acionarEnvio(botao)) {
+      mostrarAjudaEnvio();
+      return;
+    }
+    verificarEnvio(textoAntes);
+  }
+
+  /**
+   * Confirma que o envio saiu: o compositor é limpo pelo próprio site. Se o
+   * texto continuar no campo, a orientação manual aparece em vez de uma nova
+   * tentativa (evita envio duplicado).
+   */
+  function verificarEnvio(textoAntes) {
+    if (!textoAntes.trim()) return;
+    setTimeout(function () {
+      if (!estado.permitirEnvio) return;
+      if (!estado.campo || !estado.campo.isConnected) return;
+      if (lerTexto().trim() !== textoAntes.trim()) {
+        estado.permitirEnvio = false;
         return;
       }
-      if (!estado.campo) return;
-      estado.campo.focus();
-      var evento = new KeyboardEvent("keydown", {
-        key: "Enter",
-        code: "Enter",
-        keyCode: 13,
-        which: 13,
-        bubbles: true,
-        cancelable: true,
-      });
-      estado.campo.dispatchEvent(evento);
-    } catch (erro) {
-      console.warn("[Sentinela] não foi possível reenviar automaticamente:", erro);
-    }
+      mostrarAjudaEnvio();
+    }, 1500);
   }
 
   // -------------------------------------------------------------------------

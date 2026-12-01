@@ -20,9 +20,10 @@ try {
   /* configuração antiga sem config.js: a URL pode ser informada nas Opções */
 }
 
-// A extensão consulta só a versão da configuração a cada 5 segundos nas abas
-// visíveis, com um alarme de 1 minuto como rede de segurança. A matriz completa
-// (regras, mensagens, áreas e chats) só é baixada quando essa versão muda.
+// As abas visíveis consultam a versão da configuração a cada 5 segundos; o
+// cache de 30 s evita repetir a consulta quando a mesma aba pede de novo. O
+// alarme de 1 minuto é a rede de segurança com a aba em segundo plano. A matriz
+// completa (regras, mensagens, áreas e chats) só é baixada quando a versão muda.
 const INTERVALO_SYNC = 30 * 1000;
 const VERSAO_EXTENSAO = chrome.runtime.getManifest().version;
 const LIMITE_TEXTO_ANEXO = 60000;
@@ -44,6 +45,49 @@ const CONFIGURACAO_PADRAO = {
   departamento: "",
   colaborador: "",
 };
+
+// Estado do campo de entrada por aba, usado apenas pelo popup. Fica na memória
+// do service worker e, quando disponível, em chrome.storage.session — assim
+// sobrevive à suspensão do worker sem guardar qualquer conteúdo da página.
+const ESTADOS_CAMPO = new Map();
+const ARMAZENAMENTO_SESSAO = Boolean(chrome.storage && chrome.storage.session);
+
+function chaveCampo(tabId) {
+  return "campo-aba-" + tabId;
+}
+
+async function gravarEstadoCampo(tabId, dados) {
+  ESTADOS_CAMPO.set(String(tabId), dados);
+  if (!ARMAZENAMENTO_SESSAO) return;
+  try {
+    await chrome.storage.session.set({ [chaveCampo(tabId)]: dados });
+  } catch (erro) {
+    /* sessão de armazenamento indisponível: a memória do worker é suficiente */
+  }
+}
+
+async function lerEstadoCampo(tabId) {
+  if (ARMAZENAMENTO_SESSAO) {
+    try {
+      const dados = await chrome.storage.session.get(chaveCampo(tabId));
+      const campo = dados && dados[chaveCampo(tabId)];
+      if (campo) return campo;
+    } catch (erro) {
+      /* cai para a memória */
+    }
+  }
+  return ESTADOS_CAMPO.get(String(tabId)) || null;
+}
+
+async function limparEstadoCampo(tabId) {
+  ESTADOS_CAMPO.delete(String(tabId));
+  if (!ARMAZENAMENTO_SESSAO) return;
+  try {
+    await chrome.storage.session.remove(chaveCampo(tabId));
+  } catch (erro) {
+    /* nada a limpar */
+  }
+}
 
 const CHAVES = {
   configuracao: "configuracao",
@@ -576,6 +620,29 @@ function areasDaConfiguracao(config) {
   return areasDasRegras(config.regras);
 }
 
+/**
+ * Departamentos com identificador estável.
+ *
+ * O nome pode ser renomeado no painel; o id não muda. As Opções guardam os
+ * dois para que um colaborador vinculado continue no mesmo departamento
+ * depois de uma renomeação.
+ */
+function departamentosDaConfiguracao(config) {
+  if (!config) return [];
+  if (Array.isArray(config.departamentos) && config.departamentos.length) {
+    return config.departamentos
+      .filter(function (item) {
+        return item && item.id !== undefined && item.nome;
+      })
+      .map(function (item) {
+        return { id: item.id, nome: String(item.nome) };
+      });
+  }
+  return areasDaConfiguracao(config).map(function (nome) {
+    return { id: null, nome: String(nome) };
+  });
+}
+
 async function registrarDispositivo(configuracao) {
   const id = await obterDispositivoId();
   return requisitar(
@@ -858,6 +925,17 @@ async function enviarAlerta(alerta) {
 // Mensagens das páginas (content script, popup e opções)
 // ---------------------------------------------------------------------------
 
+if (chrome.tabs) {
+  chrome.tabs.onRemoved.addListener(function (tabId) {
+    limparEstadoCampo(tabId);
+  });
+  // Uma navegação invalida a leitura anterior; o content script avisa de novo
+  // assim que localizar (ou não) o compositor na página nova.
+  chrome.tabs.onUpdated.addListener(function (tabId, info) {
+    if (info && (info.status === "loading" || info.url)) limparEstadoCampo(tabId);
+  });
+}
+
 chrome.runtime.onMessage.addListener(function (mensagem, remetente, responder) {
   if (!mensagem || !mensagem.tipo) return false;
 
@@ -884,6 +962,7 @@ chrome.runtime.onMessage.addListener(function (mensagem, remetente, responder) {
           responder({
             ok: true,
             areas: areasDaConfiguracao(resposta),
+            departamentos: departamentosDaConfiguracao(resposta),
           });
         } catch (erro) {
           responder({
@@ -950,6 +1029,27 @@ chrome.runtime.onMessage.addListener(function (mensagem, remetente, responder) {
           await registrarStatus(false, texto);
           responder({ ok: false, mensagem: texto });
         }
+        return;
+      }
+
+      if (mensagem.tipo === "ESTADO_CAMPO") {
+        // Enviado apenas por content scripts de páginas monitoradas.
+        const tabId = remetente && remetente.tab ? remetente.tab.id : null;
+        if (tabId !== null && tabId !== undefined) {
+          await gravarEstadoCampo(tabId, {
+            encontrado: Boolean(mensagem.encontrado),
+            site: String(mensagem.site || ""),
+            em: Date.now(),
+          });
+        }
+        responder({ ok: true });
+        return;
+      }
+
+      if (mensagem.tipo === "OBTER_ESTADO_CAMPO") {
+        const tabId = Number(mensagem.tabId);
+        const campo = Number.isFinite(tabId) ? await lerEstadoCampo(tabId) : null;
+        responder({ ok: true, campo: campo });
         return;
       }
 

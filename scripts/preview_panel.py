@@ -33,7 +33,7 @@ servidor_pg = None
 
 
 def _parar(_sinal=None, _frame=None) -> None:
-    global processo, servidor_pg
+    global servidor_pg
     if processo is not None and processo.poll() is None:
         processo.terminate()
         try:
@@ -155,7 +155,7 @@ def _semear_demonstracao(uri: str) -> None:
                     f"dev-preview-{indice + 1}",
                     colaborador,
                     departamento,
-                    "4.0.0",
+                    "5.0.0",
                     (agora - timedelta(days=20)).isoformat(),
                     visto.isoformat(),
                 ),

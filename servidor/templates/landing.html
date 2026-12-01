@@ -1,5 +1,30 @@
 {% extends "base.html" %}
-{% block titulo %}Sentinela — Governança de IA{% endblock %}
+{% block titulo %}Sentinela · governança e letramento em IA{% endblock %}
+
+{# A landing é pública e deve ser indexada. Login, painel e demonstração
+   continuam com noindex (definido no base.html) — a indexação não é usada como
+   proteção: essas áreas seguem exigindo sessão. #}
+{% block metadados %}
+<meta name="robots" content="index, follow" />
+<meta name="description" content="Sentinela é uma solução de governança e letramento em IA para ambientes corporativos: identifica riscos antes do envio às ferramentas de IA, orienta os colaboradores e registra alertas para acompanhamento administrativo." />
+<link rel="canonical" href="{{ url_for('landing', _external=True) }}" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Sentinela" />
+<meta property="og:locale" content="pt_BR" />
+<meta property="og:title" content="Sentinela · governança e letramento em IA" />
+<meta property="og:description" content="Identifique riscos no uso corporativo de IA, oriente os colaboradores antes do envio e acompanhe os alertas no painel administrativo — sem armazenar o conteúdo analisado." />
+<meta property="og:url" content="{{ url_for('landing', _external=True) }}" />
+<meta property="og:image" content="{{ url_for('static', filename='og-sentinela.png', _external=True) }}" />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Sentinela: o que é confidencial não deveria virar prompt." />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Sentinela · governança e letramento em IA" />
+<meta name="twitter:description" content="Detecção local de dados sensíveis antes do envio às ferramentas de IA, com orientação ao colaborador e registro administrativo." />
+<meta name="twitter:image" content="{{ url_for('static', filename='og-sentinela.png', _external=True) }}" />
+<meta name="twitter:image:alt" content="Sentinela: o que é confidencial não deveria virar prompt." />
+{% endblock %}
 
 {# A landing tem identidade própria e permanece sempre clara, independente do
    tema escolhido no painel administrativo. #}
@@ -24,11 +49,13 @@
 
       <nav class="lp-nav" aria-label="Navegação principal">
         <a href="#funciona">Como funciona</a>
-        <a href="#privacidade">Privacidade</a>
-        <a href="#departamentos">Departamentos</a>
+        <a href="#letramento">Letramento</a>
+        <a href="#comecar">Começar</a>
       </nav>
 
-      <a class="botao lp-topo-cta" href="{{ url_for('login') }}">Entrar no painel</a>
+      <div class="lp-topo-acoes">
+        <a class="botao lp-topo-entrar" href="{{ url_for('login') }}">Entrar</a>
+      </div>
     </div>
   </header>
 
@@ -37,11 +64,16 @@
       <div class="lp-hero-texto">
         <h1>O que é confidencial não deveria virar <em>prompt</em>.</h1>
         <p class="lp-entrada">
-          A extensão identifica possíveis informações sensíveis enquanto o
-          colaborador usa ferramentas de IA e apresenta um alerta antes do envio.
-          A análise acontece no navegador, e o painel acompanha as decisões
-          registradas.
+          O Sentinela observa o que está prestes a ser enviado às ferramentas de
+          IA e, quando encontra algo sensível, avisa antes que saia da empresa. A
+          análise acontece no próprio chat. Ao painel chega apenas o alerta e a
+          decisão de quem escreveu, nunca a conversa.
         </p>
+        <div class="lp-hero-acoes">
+          <a class="botao lp-hero-demo" href="{{ url_for('demo.pagina') }}">Explorar demonstração</a>
+          <button type="button" class="botao lp-hero-baixar" data-abrir-instalacao aria-haspopup="dialog" aria-controls="lp-instalacao">Baixar a extensão</button>
+        </div>
+        <span class="lp-hero-nota">Sem cadastro · dados fictícios</span>
       </div>
 
       <div class="lp-demo" id="previa">
@@ -90,21 +122,25 @@
 
       <div class="lp-dados">
         <article class="lp-dado">
-          <span class="lp-dado-valor">100%</span>
+          <span class="lp-dado-valor">32%</span>
           <p class="lp-dado-texto">
-            Das organizações brasileiras analisadas utilizavam IA generativa.
+            Dos incidentes de segurança de dados nas empresas já envolvem IA generativa.
+            <span class="lp-dado-fonte">Microsoft, 2026</span>
           </p>
         </article>
         <article class="lp-dado">
           <span class="lp-dado-valor">64%</span>
           <p class="lp-dado-texto">
-            Das violações de políticas de dados analisadas envolviam dados regulamentados.
+            Das violações de dados em apps de IA no Brasil envolvem informação sensível/regulada.
+            <span class="lp-dado-fonte">Netskope, 2026</span>
           </p>
         </article>
         <article class="lp-dado">
-          <span class="lp-dado-valor">52%</span>
+          <span class="lp-dado-valor">223</span>
           <p class="lp-dado-texto">
-            Dos usuários ainda utilizavam aplicações pessoais de IA generativa.
+            Violações de políticas de dados em ferramentas de IA generativa por mês,
+            em média, nas organizações analisadas.
+            <span class="lp-dado-fonte">Netskope, Cloud and Threat Report 2026</span>
           </p>
         </article>
       </div>
@@ -119,38 +155,135 @@
     </section>
 
     <section class="lp-secao lp-limite lp-como-funciona" id="funciona">
-      <header class="lp-cabecalho">
+      <header class="lp-cabecalho lp-cabecalho-passos">
+        <p class="rotulo">Como funciona</p>
         <h2>Do prompt ao registro.</h2>
       </header>
 
-      <ol class="lp-etapas">
-        <li>
-          <span class="lp-etapa-num">01</span>
-          <h3>Detecta</h3>
-          <p>
-            A extensão analisa localmente o conteúdo utilizado em ferramentas de
-            IA monitoradas, conforme as regras ativas.
-          </p>
-        </li>
-        <li>
-          <span class="lp-etapa-num">02</span>
-          <h3>Avisa</h3>
-          <p>
-            Quando identifica conteúdo potencialmente sensível, apresenta um alerta
-            com a classificação de risco e a orientação correspondente. Nos níveis
-            médio e alto, o envio exige confirmação.
-          </p>
-        </li>
-        <li>
-          <span class="lp-etapa-num">03</span>
-          <h3>Registra</h3>
-          <p>
-            O painel recebe os dados do alerta, incluindo departamento, nível de
-            risco, categorias identificadas e decisão do colaborador, sem armazenar
-            o texto analisado.
-          </p>
-        </li>
-      </ol>
+      <div class="lp-passos-trilha">
+        <span class="lp-passos-fluxo" aria-hidden="true"></span>
+        <ol class="lp-passos">
+          <li class="lp-passo">
+            <span class="lp-passo-linha" aria-hidden="true">
+              <span class="lp-passo-ponto"></span>
+            </span>
+
+            <div class="lp-passo-visual">
+              <div class="lp-campo-prompt">
+                <p>
+                  Pega o relatório de fechamento do trimestre que deixei no
+                  drive, apaga o CPF
+                  <mark class="lp-aviso-marca">412.556.789-01</mark>
+                  e o cartão
+                  <mark class="lp-aviso-marca">4111 1111 1111 1111</mark>
+                  do texto, separa o
+                  <mark class="lp-aviso-marca-medio">orçamento interno</mark>
+                  por centro de custo e monta a planilha da reunião de segunda.
+                  Eu ia limpar isso na mão, mas ia perder a tarde. Depois manda
+                  a versão final pro time do projeto.
+                </p>
+                <div class="lp-campo-barra" aria-hidden="true">
+                  <span class="lp-campo-acao">
+                    <svg viewBox="0 0 12 12" width="12" height="12" fill="none">
+                      <path d="M6 2v8M2 6h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                    </svg>
+                  </span>
+                  <span class="lp-campo-direita">
+                    <span class="lp-campo-acao">
+                      <svg viewBox="0 0 12 12" width="12" height="12" fill="none">
+                        <rect x="4.1" y="0.9" width="3.8" height="6.2" rx="1.9" stroke="currentColor" stroke-width="1.2" />
+                        <path d="M2.3 6.1v0.7a3.7 3.7 0 0 0 7.4 0v-0.7M6 10.5v1.3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+                      </svg>
+                    </span>
+                    <span class="lp-campo-enviar">
+                      <svg viewBox="0 0 12 12" width="12" height="12" fill="none">
+                        <path d="M6 10.4V2.2M2.4 5.6 6 2l3.6 3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    </span>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <p>
+              Enquanto o colaborador escreve, cola ou anexa, a extensão confere o
+              conteúdo com as regras da empresa, ali mesmo no chat.
+            </p>
+          </li>
+
+          <li class="lp-passo">
+            <span class="lp-passo-linha" aria-hidden="true">
+              <span class="lp-passo-ponto"></span>
+            </span>
+
+            <div class="lp-passo-visual">
+              <div class="lp-alerta">
+                <div class="lp-alerta-topo">
+                  <span class="lp-alerta-nivel">Risco alto</span>
+                  <span class="lp-alerta-contagem">3 tipos · 3 ocorrências</span>
+                </div>
+                <div class="lp-alerta-chips">
+                  <span class="lp-alerta-chip"><i class="lp-alerta-ponto"></i>CPF</span>
+                  <span class="lp-alerta-chip"><i class="lp-alerta-ponto"></i>Cartão</span>
+                  <span class="lp-alerta-chip">
+                    <i class="lp-alerta-ponto lp-alerta-ponto-medio"></i>Orçamento interno
+                  </span>
+                </div>
+                <p class="lp-alerta-mensagem">Remova os dados sensíveis antes de enviar.</p>
+              </div>
+              <div class="lp-acoes-aviso">
+                <span class="lp-aviso-primario">Cancelar envio</span>
+                <span class="lp-aviso-texto">Enviar mesmo assim</span>
+              </div>
+            </div>
+
+            <p>
+              Um aviso claro mostra o nível de risco e a orientação definida. Em risco
+              médio ou alto, a confirmação aparece depois de clicar em enviar.
+            </p>
+          </li>
+
+          <li class="lp-passo">
+            <span class="lp-passo-linha" aria-hidden="true">
+              <span class="lp-passo-ponto"></span>
+            </span>
+
+            <div class="lp-passo-visual">
+              <div class="lp-tabela-caixa">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Departamento</th>
+                      <th>Colaborador</th>
+                      <th>Nível</th>
+                      <th>Decisão</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Financeiro</td>
+                      <td>Colaborador A</td>
+                      <td><span class="lp-selo lp-selo-alto">Alto</span></td>
+                      <td class="lp-decisao-cancelou">Cancelou</td>
+                    </tr>
+                    <tr>
+                      <td>Jurídico</td>
+                      <td>Colaborador B</td>
+                      <td><span class="lp-selo lp-selo-medio">Médio</span></td>
+                      <td>Enviou</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <p>
+              O painel registra: departamento, colaborador, nível de risco e a decisão
+              tomada. O texto não é guardado.
+            </p>
+          </li>
+        </ol>
+      </div>
     </section>
 
     <section class="lp-escuro lp-privacidade" id="privacidade">
@@ -205,6 +338,11 @@
       <header class="lp-cabecalho">
         <p class="rotulo">Matriz de risco</p>
         <h2>Já vem pronto. Adapte à sua empresa.</h2>
+        <p class="lp-intro-secao">
+          Os exemplos estão organizados por área para facilitar a visualização.
+          Todas as regras são aplicadas independentemente do departamento do
+          colaborador.
+        </p>
       </header>
 
       <div class="lp-matriz-corpo">
@@ -260,59 +398,57 @@
         <article class="lp-ajuste-parte" aria-labelledby="ajuste-risco">
           <h2 class="lp-ajuste-titulo" id="ajuste-risco">Classificação do risco</h2>
           <p class="lp-ajuste-exemplo">
-            A regra de maior gravidade identificada determina o nível geral do
-            alerta. Se uma solicitação contém uma informação de risco alto e
-            outras de risco baixo, o alerta será classificado como alto.
+            Quando uma solicitação contém informações de diferentes níveis,
+            prevalece o risco mais alto identificado.
           </p>
 
           <div class="lp-gravidade">
-            <p class="lp-gravidade-rotulo">Exemplo ilustrativo</p>
+            <p class="lp-gravidade-rotulo">Exemplo fictício</p>
             <ul class="lp-gravidade-niveis">
               <li class="lp-nivel-baixo">
                 <span class="lp-nivel-ponto" aria-hidden="true"></span>Risco baixo
-                <span class="lp-nivel-obs">identificado</span>
+                <span class="lp-nivel-obs">Identificado</span>
               </li>
               <li class="lp-nivel-medio">
                 <span class="lp-nivel-ponto" aria-hidden="true"></span>Risco médio
-                <span class="lp-nivel-obs">identificado</span>
+                <span class="lp-nivel-obs">Identificado</span>
               </li>
               <li class="lp-nivel-alto">
                 <span class="lp-nivel-ponto" aria-hidden="true"></span>Risco alto
-                <span class="lp-nivel-obs">prevalece</span>
+                <span class="lp-nivel-obs">Define o alerta</span>
               </li>
             </ul>
-            <p class="lp-gravidade-resultado">
-              <span class="lp-gravidade-resultado-rotulo">Resultado</span>
-              <b>Alerta classificado como <span class="lp-gravidade-destaque">alto</span></b>
-            </p>
           </div>
         </article>
 
         <article class="lp-ajuste-parte" aria-labelledby="ajuste-personalizacao">
           <h2 class="lp-ajuste-titulo" id="ajuste-personalizacao">Personalização</h2>
-          <p>
-            O Sentinela traz uma configuração inicial: regras, departamentos,
-            mensagens educativas e critérios podem ser ajustados conforme as
-            necessidades da organização. A mesma estrutura atende de equipes
-            menores a organizações com vários departamentos.
+          <p class="lp-ajuste-exemplo">
+            O Sentinela oferece uma configuração inicial adaptável à empresa.
+            Tudo pode ser gerenciado diretamente no painel.
           </p>
 
           <ul class="lp-ajuste-lista">
             <li>
               <b>Regras de detecção</b>
-              Categorias monitoradas e nível de risco de cada uma.
+              Categorias monitoradas e níveis de risco.
             </li>
             <li>
               <b>Departamentos</b>
-              Estrutura usada para organizar os registros.
+              Organização das áreas acompanhadas.
             </li>
             <li>
               <b>Mensagens educativas</b>
-              Orientação exibida junto ao alerta.
+              Orientações exibidas aos colaboradores.
             </li>
             <li>
               <b>Critérios e limites</b>
-              Tolerância ao risco alto e volume mínimo de alertas no painel.
+              Parâmetros de acompanhamento disponíveis no painel.
+            </li>
+            <li>
+              <b>IAs monitoradas</b>
+              Ferramentas da configuração-base, que podem ser adicionadas,
+              editadas, autorizadas, desativadas ou excluídas no painel.
             </li>
           </ul>
         </article>
@@ -359,7 +495,7 @@
                 <img class="lp-mock-logo" src="{{ url_for('static', filename='sentinela-logo.svg') }}?v={{ versao_assets }}" alt="" />
                 Painel Sentinela
               </span>
-              <span class="lp-mock-selo">dados ilustrativos</span>
+              <span class="lp-mock-selo">dados fictícios</span>
             </div>
 
             <div class="lp-mock-corpo">
@@ -420,7 +556,7 @@
           <div class="lp-letramento-caixa">
             <div class="lp-leitura-topo">
               <span class="rotulo">Comportamento após os alertas</span>
-              <span class="lp-leitura-limite">dados ilustrativos</span>
+              <span class="lp-leitura-limite">dados fictícios</span>
             </div>
             <div class="lp-leitura-barra">
               <span class="lp-leitura-cancelado" style="width: 64%"><b>64%</b></span>
@@ -448,12 +584,30 @@
               </p>
             </div>
             <div class="lp-situacao-estados-caixa">
-              <span class="lp-situacao-selo">classificação ilustrativa</span>
-              <ul class="lp-situacao-estados">
-                <li class="lp-estado-normal">Normal</li>
-                <li class="lp-estado-observacao">Em observação</li>
-                <li class="lp-estado-critico">Crítico</li>
+              <div class="lp-tolerancia">
+                <label class="lp-tolerancia-rotulo" for="lp-tolerancia">Tolerância ao risco alto</label>
+                <input id="lp-tolerancia" class="lp-tolerancia-controle" type="range"
+                  min="0" max="100" step="5" value="30" />
+                <output id="lp-tolerancia-valor" class="lp-tolerancia-valor" for="lp-tolerancia">30%</output>
+              </div>
+              <ul class="lp-situacao-departamentos" id="lp-situacao-departamentos" aria-live="polite">
+                <li data-total="14" data-alto="10">
+                  <span class="lp-departamento-nome">Comercial</span>
+                  <span class="lp-departamento-taxa">10 de 14 · 71%</span>
+                  <span class="lp-departamento-selo lp-estado-critico">Crítico</span>
+                </li>
+                <li data-total="12" data-alto="5">
+                  <span class="lp-departamento-nome">Jurídico</span>
+                  <span class="lp-departamento-taxa">5 de 12 · 42%</span>
+                  <span class="lp-departamento-selo lp-estado-critico">Crítico</span>
+                </li>
+                <li data-total="9" data-alto="1">
+                  <span class="lp-departamento-nome">TI</span>
+                  <span class="lp-departamento-taxa">1 de 9 · 11%</span>
+                  <span class="lp-departamento-selo lp-estado-normal">Normal</span>
+                </li>
               </ul>
+              <span class="lp-situacao-selo">classificação fictícia</span>
             </div>
           </div>
         </div>
@@ -471,8 +625,8 @@
             relatórios no mesmo lugar.
           </p>
           <div class="lp-acoes">
-            <a class="botao cta-botao" href="{{ url_for('login') }}">Entrar no painel</a>
-            <a class="botao cta-botao-secundario" href="{{ url_for('baixar_extensao_configurada') }}">Baixar a extensão</a>
+            <a class="botao cta-botao" href="{{ url_for('demo.pagina') }}">Explorar demonstração</a>
+            <a class="botao cta-botao-secundario" href="{{ url_for('login') }}">Entrar no painel</a>
           </div>
         </div>
 
@@ -548,7 +702,9 @@
             <summary>Quais navegadores são compatíveis?</summary>
             <div class="lp-faq-resposta">
               <p>
-                Chrome e Edge, conforme a compatibilidade atual da extensão.
+                A extensão é compatível com Chrome e Edge atualizados, os dois
+                navegadores em que ela é testada. Firefox, Safari e navegadores
+                móveis não são suportados.
               </p>
             </div>
           </details>
@@ -566,13 +722,14 @@
           </details>
 
           <details class="lp-faq-item">
-            <summary>Como é feita a instalação?</summary>
+            <summary>O Sentinela pode gerar alertas incorretos?</summary>
             <div class="lp-faq-resposta">
               <p>
-                A instalação começa no painel administrativo, onde é disponibilizado
-                um código de conexão. Em seguida, a extensão é instalada no navegador
-                e vinculada à organização por meio desse código, permitindo o registro
-                dos alertas no ambiente administrativo.
+                Sim. Embora utilize validações, padrões de detecção e análise
+                contextual para identificar informações potencialmente sensíveis, o
+                Sentinela pode gerar falsos positivos, especialmente em situações
+                ambíguas. As regras podem ser revisadas e ajustadas pelos
+                administradores para melhorar a precisão das detecções.
               </p>
             </div>
           </details>
@@ -588,16 +745,6 @@
             </div>
           </details>
 
-          <details class="lp-faq-item">
-            <summary>Quanto custa?</summary>
-            <div class="lp-faq-resposta">
-              <p>
-                O modelo comercial do Sentinela ainda está em definição. As condições
-                para demonstrações, testes ou implantação poderão ser informadas pelo
-                responsável pelo projeto.
-              </p>
-            </div>
-          </details>
         </div>
       </div>
     </section>
@@ -623,17 +770,17 @@
           <a href="{{ url_for('login') }}">Entrar</a>
         </div>
         <div>
-          <span class="rotulo">Produto</span>
-          <a href="#funciona">Como funciona</a>
-          <a href="#privacidade">Privacidade</a>
-          <a href="#departamentos">Departamentos</a>
-          <a href="#faq">Perguntas frequentes</a>
+          <span class="rotulo">Recursos</span>
+          <button type="button" class="lp-rodape-botao" data-abrir-instalacao aria-haspopup="dialog" aria-controls="lp-instalacao">Baixar a extensão</button>
         </div>
         <div>
-          <span class="rotulo">Recursos</span>
-          <a href="{{ url_for('baixar_extensao_configurada') }}">Baixar a extensão</a>
-          {% if baixar_projeto %}
-          <a href="{{ url_for('baixar_projeto') }}" download>Baixar o projeto (.zip)</a>
+          <span class="rotulo">Projeto</span>
+          <a class="lp-rodape-github" href="{{ github_url }}" target="_blank" rel="noopener noreferrer">
+            <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.4 7.4 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
+            GitHub
+          </a>
+          {% if preview %}
+          <a class="lp-rodape-download" href="{{ url_for('baixar_projeto_atualizado') }}" download>Baixar projeto atualizado</a>
           {% endif %}
         </div>
       </div>
@@ -646,6 +793,27 @@
     </div>
   </footer>
 </div>
+
+<dialog class="lp-instalacao" id="lp-instalacao" aria-labelledby="lp-instalacao-titulo">
+  <div class="lp-instalacao-caixa">
+    <button type="button" class="lp-instalacao-fechar" data-fechar-instalacao aria-label="Fechar">&times;</button>
+    <header class="lp-instalacao-cabecalho">
+      <p class="rotulo">Extensão</p>
+      <h2 id="lp-instalacao-titulo">Como instalar a extensão</h2>
+    </header>
+    <ol class="lp-instalacao-passos">
+      <li>Baixe e extraia o arquivo ZIP.</li>
+      <li>Abra <code>chrome://extensions</code> ou <code>edge://extensions</code>.</li>
+      <li>Ative o <b>Modo do desenvolvedor</b>.</li>
+      <li>Selecione <b>Carregar sem compactação</b>.</li>
+      <li>Escolha a pasta <code>extensao</code> extraída do ZIP.</li>
+      <li>Abra as opções da extensão e informe o código de conexão fornecido pelo administrador.</li>
+    </ol>
+    <div class="lp-instalacao-acoes">
+      <a class="botao lp-instalacao-baixar" href="{{ url_for('baixar_extensao_configurada') }}" download>Baixar o arquivo ZIP</a>
+    </div>
+  </div>
+</dialog>
 {% endblock %}
 
 {% block scripts %}

@@ -26,6 +26,35 @@ class MatrizTest(unittest.TestCase):
                 self.assertIn(regra["risco"], ("baixo", "medio", "alto"))
                 self.assertTrue(regra["padrao"].strip())
 
+    def test_validacao_adicional_so_aponta_regras_existentes(self):
+        nomes = {regra["nome"] for area in regras.AREAS for regra in area["regras"]}
+        for nome in regras.VALIDACAO_ADICIONAL:
+            self.assertIn(nome, nomes)
+
+    def test_riscos_padrao_refletem_a_matriz(self):
+        esperado = {
+            regra["nome"]: regra["risco"]
+            for area in regras.AREAS
+            for regra in area["regras"]
+        }
+        self.assertEqual(regras.RISCOS_PADRAO, esperado)
+
+    def test_matriz_publica_espelha_o_catalogo(self):
+        publica = json.loads(
+            (RAIZ / "servidor" / "dados" / "regras-publicas.json").read_text("utf-8")
+        )
+        catalogo = [
+            (regra["nome"], regra["risco"])
+            for area in regras.AREAS
+            for regra in area["regras"]
+        ]
+        espelho = [
+            (regra["nome"], regra["risco"])
+            for area in publica["areas"]
+            for regra in area["regras"]
+        ]
+        self.assertEqual(catalogo, espelho)
+
     def test_json_e_carregado_pelo_mesmo_arquivo(self):
         dados = json.loads((RAIZ / "servidor" / "dados" / "regras.json").read_text("utf-8"))
         self.assertEqual(len(dados["areas"]), len(regras.AREAS))

@@ -123,6 +123,12 @@ function quando(ms) {
  * nome que não existe. A lista carrega com o código já preenchido, sem
  * precisar salvar as configurações antes.
  */
+function idDoDepartamento(nome) {
+  const lista = estado.departamentos || [];
+  const encontrado = lista.find(function (item) { return item.nome === nome; });
+  return encontrado ? encontrado.id : undefined;
+}
+
 function montarDepartamentos(areas, atual, vazioTexto) {
   const lista = Array.isArray(areas) ? areas.slice() : [];
   const escolhido = String(atual || "");
@@ -146,6 +152,40 @@ function montarDepartamentos(areas, atual, vazioTexto) {
   });
 
   el.departamento.value = escolhido;
+}
+
+/**
+ * Mantém o colaborador no mesmo departamento quando ele é renomeado.
+ *
+ * Se o nome salvo não existe mais, procura pelo id guardado junto da
+ * configuração. Sem correspondência, o seletor fica vazio e a próxima
+ * gravação exige a escolha de um departamento válido.
+ */
+async function reconciliarDepartamento(departamentos, atual) {
+  if (!Array.isArray(departamentos) || !departamentos.length) return;
+  const nomes = departamentos.map(function (item) { return item.nome; });
+  if (atual && nomes.indexOf(atual) >= 0) return;
+
+  const guardado = await chrome.storage.local.get("configuracao");
+  const configuracao = guardado.configuracao || {};
+  const idSalvo = configuracao.departamentoId;
+  const encontrado = departamentos.find(function (item) {
+    return idSalvo !== undefined && idSalvo !== null && String(item.id) === String(idSalvo);
+  });
+  if (!encontrado) return;
+
+  el.departamento.replaceChildren();
+  const opcao = document.createElement("option");
+  opcao.value = encontrado.nome;
+  opcao.textContent = encontrado.nome;
+  el.departamento.appendChild(opcao);
+  el.departamento.value = encontrado.nome;
+  await chrome.storage.local.set({
+    configuracao: Object.assign({}, configuracao, {
+      departamento: encontrado.nome,
+      departamentoId: encontrado.id,
+    }),
+  });
 }
 
 let timerAreas = null;
@@ -172,7 +212,9 @@ async function carregarAreas(mostrarErro) {
   });
 
   if (resposta.ok) {
-    montarDepartamentos(resposta.areas || [], atual);
+    estado.departamentos = resposta.departamentos || [];
+    await reconciliarDepartamento(estado.departamentos, atual);
+    montarDepartamentos(resposta.areas || [], el.departamento.value || atual);
     if (mostrarErro) {
       avisar(
         el.resultadoConexao,
@@ -273,7 +315,7 @@ function estadoDaSincronizacao(estado) {
   if (idade > 24 * 60 * 60 * 1000) {
     return { texto: "Dados desatualizados", chave: "atencao" };
   }
-  return { texto: "Atualizado", chave: "ok" };
+  return { texto: "Sincronizado", chave: "ok" };
 }
 
 function atualizarResumo(estado) {
@@ -309,6 +351,16 @@ function atualizarResumo(estado) {
 
   const status = estado.status;
   const conectado = Boolean(status && status.conectado);
+  if (el.statusConexao) {
+    const comErro = Boolean(status && status.mensagem && !conectado);
+    el.statusConexao.textContent = conectado
+      ? "Conectado"
+      : comErro
+        ? "Erro de conexão"
+        : "Desconectado";
+    el.statusConexao.className =
+      "valor-status " + (conectado ? "ok" : comErro ? "erro" : "neutro");
+  }
   if (el.statusPonto) {
     el.statusPonto.className = "status-olhos " + (conectado ? "on" : "off");
     el.statusPonto.alt = conectado ? "Conectado" : "Desconectado";
@@ -333,14 +385,17 @@ function configuracoesDaTela() {
 function atualizarPendente() {
   if (!el.alteracoesPendentes) return;
   if (!configuracaoSalva) {
-    el.alteracoesPendentes.hidden = true;
+    el.alteracoesPendentes.textContent = "—";
+    el.alteracoesPendentes.className = "estado-local";
     return;
   }
   const atual = configuracoesDaTela();
-  el.alteracoesPendentes.hidden =
-    atual.apiToken === configuracaoSalva.apiToken &&
-    atual.departamento === configuracaoSalva.departamento &&
-    atual.colaborador === configuracaoSalva.colaborador;
+  const pendente =
+    atual.apiToken !== configuracaoSalva.apiToken ||
+    atual.departamento !== configuracaoSalva.departamento ||
+    atual.colaborador !== configuracaoSalva.colaborador;
+  el.alteracoesPendentes.textContent = pendente ? "Alterações não salvas" : "Salvo";
+  el.alteracoesPendentes.className = "estado-local " + (pendente ? "pendente" : "ok");
 }
 
 function limparErrosCampos() {
@@ -391,8 +446,9 @@ async function carregar() {
   montarDepartamentos(areas, configuracao.departamento);
   configuracaoSalva = configuracoesDaTela();
   atualizarPendente();
-  // Sem cache (primeira abertura), as áreas vêm do servidor na hora.
-  if (!areas || !areas.length) void carregarAreas(false);
+  // A lista do servidor é a fonte oficial: além de preencher a primeira
+  // abertura, ela atualiza nomes renomeados e remove departamentos excluídos.
+  void carregarAreas(false);
   desenharSites(estado.sites, estado.sitesPendentes, configuracao.sitesAtivos);
   atualizarResumo(estado);
 }
@@ -477,10 +533,16 @@ async function executarSalvamento(silencioso, completo) {
   const guardado = await chrome.storage.local.get("configuracao");
   const anterior = guardado.configuracao || {};
 
+  const escolhido = departamento || anterior.departamento || "";
+  const departamentoId =
+    departamento && departamento !== anterior.departamento
+      ? idDoDepartamento(departamento)
+      : anterior.departamentoId;
   const configuracao = {
     serverUrl: servidor.replace(/\/+$/, ""),
     apiToken: codigo,
-    departamento: departamento || anterior.departamento || "",
+    departamento: escolhido,
+    departamentoId: departamentoId,
     colaborador: colaborador || anterior.colaborador || "",
   };
 
@@ -565,6 +627,8 @@ document.addEventListener("DOMContentLoaded", function () {
   el.sincronizacao = document.getElementById("sincronizacao");
   el.estadoSincronizacao = document.getElementById("estado-sincronizacao");
   el.politica = document.getElementById("politica-monitoramento");
+  el.statusConexao = document.getElementById("status-conexao");
+  el.copiar = document.getElementById("copiar-codigo");
   el.sitesStatus = document.getElementById("sites-status");
   el.permissaoSites = document.getElementById("permissao-sites");
   el.statusPonto = document.getElementById("status-ponto");
@@ -616,6 +680,18 @@ document.addEventListener("DOMContentLoaded", function () {
   });
 
   el.testar.addEventListener("click", testar);
+  el.copiar.addEventListener("click", async function () {
+    try {
+      await navigator.clipboard.writeText(el.token.value.trim());
+      el.copiar.textContent = "Copiado";
+    } catch (erro) {
+      el.token.select();
+      el.copiar.textContent = "Selecione e copie";
+    }
+    setTimeout(function () {
+      el.copiar.textContent = "Copiar";
+    }, 1600);
+  });
   el.salvar.addEventListener("click", function () {
     void salvar(false);
   });

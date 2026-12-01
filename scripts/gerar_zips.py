@@ -25,6 +25,8 @@ IGNORAR_DIR = {
     "__pycache__",
     ".pytest_cache",
     ".ruff_cache",
+    # Capturas e relatórios de verificação local não fazem parte do projeto.
+    "artifacts",
 }
 IGNORAR_ARQUIVO = {
     "public/sentinela-projeto.zip",

@@ -50,6 +50,7 @@ from flask import (
     request,
     send_from_directory,
     session,
+    stream_with_context,
     url_for,
 )
 from flask_cors import CORS
@@ -58,13 +59,20 @@ from werkzeug.security import check_password_hash
 
 import db
 import pdf
+import regras
+from demo.api import DEMO_BP
 
 VERSAO = "5.0.0"
 # Este sufixo invalida o cache dos arquivos estáticos quando a interface muda
 # sem alterar a versão exibida do produto.
-VERSAO_ASSETS = "5.4.10"
+VERSAO_ASSETS = "5.0.1"
 LIMITE_SEM_SINAL_MINUTOS = 24 * 60
 RAIZ_PROJETO = Path(__file__).resolve().parent.parent
+# Repositório público exibido no rodapé da landing. Pode ser trocado por
+# variável de ambiente sem alterar template nem código.
+REPOSITORIO_GITHUB = (
+    os.environ.get("SENTINELA_REPOSITORIO") or "https://github.com/GabrielVCB/sentinela"
+).strip()
 
 # ---------------------------------------------------------------------------
 # Configuração (sempre por variáveis de ambiente, com padrão de desenvolvimento)
@@ -159,8 +167,10 @@ def invalidar_cache_config() -> None:
         pass
 
 
-# Limite em memória por instância. Para o volume de um único Render/Cloud Run
-# é suficiente; o login também tem lockout persistido no Postgres.
+# Limite em memória por processo. O render.yaml e o Dockerfile usam um único
+# worker com threads: todos os pedidos passam pelo mesmo contador, então o
+# limite vale para o serviço inteiro (não por worker). O login também tem
+# lockout persistido no Postgres, que sobrevive a reinícios.
 _LIMITES = defaultdict(deque)
 _LIMITES_LOCK = Lock()
 
@@ -740,6 +750,45 @@ def url_publica_do_servidor() -> str:
     return base
 
 
+DIRETORIOS_FORA_DO_ZIP = {
+    ".git",
+    ".github",
+    ".venv",
+    "node_modules",
+    ".preview",
+    "dist",
+    "build",
+    ".next",
+    "__pycache__",
+    ".pytest_cache",
+    ".ruff_cache",
+    "artifacts",
+}
+
+ARQUIVOS_FORA_DO_ZIP = {
+    "public/sentinela-projeto.zip",
+    "public/sentinela-extensao.zip",
+}
+
+
+def _zip_do_projeto() -> bytes:
+    """Compacta o projeto atual, sem caches, dependências e segredos."""
+    conteudo = BytesIO()
+    with zipfile.ZipFile(conteudo, "w", zipfile.ZIP_DEFLATED) as arquivo:
+        for caminho in sorted(RAIZ_PROJETO.rglob("*")):
+            if not caminho.is_file():
+                continue
+            relativo = caminho.relative_to(RAIZ_PROJETO)
+            if any(parte in DIRETORIOS_FORA_DO_ZIP for parte in relativo.parts):
+                continue
+            if relativo.as_posix() in ARQUIVOS_FORA_DO_ZIP:
+                continue
+            if caminho.name == ".env" or caminho.suffix == ".log":
+                continue
+            arquivo.write(caminho, relativo.as_posix())
+    return conteudo.getvalue()
+
+
 @lru_cache(maxsize=4)
 def _zip_da_extensao(url_publica: str) -> bytes:
     """Monta o ZIP uma vez por URL pública e reaproveita o resultado.
@@ -763,6 +812,27 @@ def _zip_da_extensao(url_publica: str) -> bytes:
             "globalThis.SENTINELA_SERVIDOR_PADRAO = " + json.dumps(url_publica) + ";\n",
         )
     return conteudo.getvalue()
+
+
+@app.get("/downloads/sentinela-projeto.zip")
+def baixar_projeto_atualizado():
+    """Entrega o ZIP do projeto atual, somente no preview local.
+
+    É um atalho de desenvolvimento: o ZIP é montado na hora, então inclui as
+    alterações ainda não publicadas. Em produção a rota não existe para o
+    visitante, e a landing não mostra o link.
+    """
+    if not PREVIEW_LOCAL:
+        return jsonify({"erro": "Download disponível apenas no preview."}), 404
+    if not _permitir_requisicao(f"download-projeto:{ip_do_cliente()}", 5, 60):
+        return jsonify({"erro": "Muitos downloads. Aguarde um instante."}), 429
+
+    resposta = Response(_zip_do_projeto(), mimetype="application/zip")
+    resposta.headers["Content-Disposition"] = (
+        'attachment; filename="sentinela-projeto.zip"'
+    )
+    resposta.headers["Cache-Control"] = "no-store"
+    return resposta
 
 
 @app.get("/downloads/sentinela-extensao.zip")
@@ -858,11 +928,12 @@ def api_config():
     try:
         regras = conexao_aberta.execute(
             """
-            SELECT r.id, r.nome, r.tipo, r.padrao, r.risco, r.ativo, a.nome AS area
+            SELECT r.id, r.nome, r.tipo, r.padrao, r.risco, r.ativo,
+                   r.categoria, a.nome AS area
             FROM regras r
-            JOIN areas a ON a.id = r.area_id
+            LEFT JOIN areas a ON a.id = r.area_id
             WHERE r.ativo = 1
-            ORDER BY a.nome, r.nome
+            ORDER BY r.categoria, r.nome
             """
         ).fetchall()
         mensagens = {
@@ -873,12 +944,15 @@ def api_config():
         }
         # Lista fechada de departamentos: as Opções da extensão mostram só estes
         # nomes, para ninguém gravar um departamento que não existe.
-        areas = [
-            linha["nome"]
+        departamentos = [
+            {"id": linha["id"], "nome": linha["nome"]}
             for linha in conexao_aberta.execute(
-                "SELECT nome FROM areas ORDER BY LOWER(nome)"
+                "SELECT id, nome FROM areas ORDER BY LOWER(nome)"
             ).fetchall()
         ]
+        # `areas` continua sendo a lista de nomes (formato antigo das Opções);
+        # `departamentos` traz o id estável, que sobrevive a uma renomeação.
+        areas = [item["nome"] for item in departamentos]
         configuracoes = {
             linha["chave"]: linha["valor"]
             for linha in conexao_aberta.execute(
@@ -904,6 +978,7 @@ def api_config():
                     "padrao": linha["padrao"],
                     "risco": linha["risco"],
                     "ativo": bool(linha["ativo"]),
+                    "categoria": linha["categoria"],
                     "area": linha["area"],
                 }
                 for linha in regras
@@ -913,6 +988,7 @@ def api_config():
                 for nivel in db.NIVEIS_MENSAGEM
             },
             "areas": areas,
+            "departamentos": departamentos,
             "atualizado_em": agora_iso(),
         }
         _CACHE_CONFIG["dados"] = dados
@@ -1152,8 +1228,9 @@ REGRAS_DEMO_PUBLICAS = [
     {
         "nome": "Orçamento interno",
         "tipo": "palavra-chave",
-        "padrao": "orçamento, budget",
+        "padrao": "orçamento interno, planejamento orçamentário, verba aprovada",
         "risco": "medio",
+        "categoria": "financeiro",
         "area": "Financeiro",
         "ativo": True,
     },
@@ -1162,22 +1239,25 @@ REGRAS_DEMO_PUBLICAS = [
         "tipo": "palavra-chave",
         "padrao": "nome do colaborador, nome do funcionário",
         "risco": "baixo",
+        "categoria": "dados-pessoais",
         "area": "RH",
         "ativo": True,
     },
     {
         "nome": "Cronograma de projeto",
         "tipo": "palavra-chave",
-        "padrao": "cronograma, roadmap, cronograma do projeto",
+        "padrao": "cronograma do projeto, roadmap, marcos do projeto",
         "risco": "medio",
+        "categoria": "estrategia",
         "area": "Projetos e Estratégias",
         "ativo": True,
     },
     {
         "nome": "Documento confidencial",
         "tipo": "palavra-chave",
-        "padrao": "confidencial, uso interno, confidential",
+        "padrao": "documento confidencial, uso interno, confidential",
         "risco": "medio",
+        "categoria": "juridico",
         "area": "Segurança da Informação",
         "ativo": True,
     },
@@ -1186,6 +1266,7 @@ REGRAS_DEMO_PUBLICAS = [
         "tipo": "palavra-chave",
         "padrao": "lista de clientes, base de clientes, customer list",
         "risco": "alto",
+        "categoria": "dados-pessoais",
         "area": "Segurança da Informação",
         "ativo": True,
     },
@@ -1198,12 +1279,48 @@ def contexto_landing() -> dict:
         "mensagens": db.MENSAGENS_PADRAO,
         "regras_demo": REGRAS_DEMO_PUBLICAS,
         "ano": datetime.now(FUSO).year,
+        "github_url": REPOSITORIO_GITHUB,
+        "preview": PREVIEW_LOCAL,
     }
 
 
 @app.get("/")
 def landing():
     return render_template("landing.html", **contexto_landing())
+
+
+@app.get("/robots.txt")
+def robots_txt():
+    """Só a landing é indexável; login, painel, demonstração e API não são.
+
+    O bloqueio aqui é apenas de indexação — essas rotas continuam protegidas
+    por sessão (ou pelo código de conexão, no caso da API da extensão).
+    """
+    linhas = [
+        "User-agent: *",
+        "Allow: /",
+        "Disallow: /login",
+        "Disallow: /logout",
+        "Disallow: /painel",
+        "Disallow: /demo",
+        "Disallow: /api/",
+        "Disallow: /downloads/",
+        "",
+        "Sitemap: " + url_for("sitemap_xml", _external=True),
+    ]
+    return Response("\n".join(linhas) + "\n", mimetype="text/plain")
+
+
+@app.get("/sitemap.xml")
+def sitemap_xml():
+    url = url_for("landing", _external=True)
+    conteudo = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"  <url><loc>{url}</loc><changefreq>monthly</changefreq><priority>1.0</priority></url>\n"
+        "</urlset>\n"
+    )
+    return Response(conteudo, mimetype="application/xml")
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -1270,6 +1387,7 @@ def painel():
         usuario=session.get("admin_usuario", "admin"),
         superadmin=db.admin_e_superadmin(session.get("admin_id")),
         limiar_padrao=obter_limiar(),
+        categorias=regras.CATEGORIAS,
     )
 
 
@@ -1293,6 +1411,15 @@ def obter_limiar() -> int:
 @app.get("/api/admin/resumo")
 @exigir_sessao_api
 def api_resumo():
+    """Indicadores da Visão geral.
+
+    Todos os totais são calculados por agregação no Postgres: antes, a rota
+    carregava até 5.000 alertas e a tabela inteira de itens para somar em
+    Python — o que truncava os indicadores em bases grandes e transferia dados
+    sem necessidade. As janelas temporais são explícitas: `total`, `taxa_envio`
+    e `taxa_alto` cobrem todo o período registrado e os campos `periodo_*`
+    cobrem os últimos `dias`, o mesmo intervalo do gráfico de evolução.
+    """
     limiar = request.args.get("limiar", type=int)
     if limiar is None:
         limiar = obter_limiar()
@@ -1301,94 +1428,185 @@ def api_resumo():
     if periodo not in (7, 14, 30, 90):
         periodo = 14
 
+    hoje = datetime.now(FUSO).date()
+    inicio_atual = hoje - timedelta(days=periodo - 1)
+    inicio_anterior = inicio_atual - timedelta(days=periodo)
+    # A série semanal cobre 6 semanas; a janela anterior pode ser maior (90
+    # dias), então o recorte busca o início mais antigo entre os dois.
+    inicio_semanas = hoje - timedelta(days=hoje.weekday()) - timedelta(weeks=5)
+    inicio_serie = min(inicio_anterior, inicio_semanas)
+    de_atual = limite_utc(inicio_atual.isoformat())
+    de_anterior = limite_utc(inicio_anterior.isoformat())
+    de_serie = limite_utc(inicio_serie.isoformat())
+
     conexao_aberta = conexao()
     try:
-        alertas = conexao_aberta.execute(
-            "SELECT * FROM alertas ORDER BY data_hora DESC LIMIT 5000"
-        ).fetchall()
-        itens = conexao_aberta.execute(
+        totais = conexao_aberta.execute(
             """
-            SELECT ai.alerta_id, ai.tipo_detectado, ai.risco, ai.area
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN nivel_risco = 'alto' THEN 1 ELSE 0 END), 0) AS alto,
+                   COALESCE(SUM(CASE WHEN acao = 'enviou' THEN 1 ELSE 0 END), 0) AS enviou
+            FROM alertas
+            """
+        ).fetchone()
+
+        linhas_nivel = conexao_aberta.execute(
+            "SELECT nivel_risco, COUNT(*) AS total FROM alertas GROUP BY nivel_risco"
+        ).fetchall()
+        linhas_origem = conexao_aberta.execute(
+            "SELECT origem, COUNT(*) AS total FROM alertas GROUP BY origem"
+        ).fetchall()
+        linhas_site = conexao_aberta.execute(
+            """
+            SELECT site, COUNT(*) AS total
+            FROM alertas
+            GROUP BY site
+            ORDER BY total DESC, site
+            LIMIT 8
+            """
+        ).fetchall()
+        linhas_departamento = conexao_aberta.execute(
+            """
+            SELECT departamento,
+                   COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN nivel_risco = 'alto' THEN 1 ELSE 0 END), 0) AS alto,
+                   COALESCE(SUM(CASE WHEN nivel_risco = 'medio' THEN 1 ELSE 0 END), 0) AS medio,
+                   COALESCE(SUM(CASE WHEN nivel_risco = 'baixo' THEN 1 ELSE 0 END), 0) AS baixo,
+                   COALESCE(SUM(CASE WHEN acao = 'enviou' THEN 1 ELSE 0 END), 0) AS enviou,
+                   COALESCE(SUM(CASE WHEN acao = 'cancelou' THEN 1 ELSE 0 END), 0) AS cancelou
+            FROM alertas
+            GROUP BY departamento
+            ORDER BY total DESC, departamento
+            """
+        ).fetchall()
+        linhas_acao_nivel = conexao_aberta.execute(
+            """
+            SELECT nivel_risco,
+                   COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN acao = 'enviou' THEN 1 ELSE 0 END), 0) AS enviou
+            FROM alertas
+            WHERE nivel_risco IN ('alto', 'medio')
+            GROUP BY nivel_risco
+            """
+        ).fetchall()
+        # O risco exibido por tipo é o mais grave encontrado (alto > médio > baixo),
+        # preservando a consolidação usada quando a soma era feita em Python.
+        linhas_tipos = conexao_aberta.execute(
+            """
+            SELECT ai.tipo_detectado AS tipo,
+                   MIN(COALESCE(NULLIF(ai.area, ''), 'Geral')) AS area,
+                   CASE MIN(CASE ai.risco
+                              WHEN 'alto' THEN 1 WHEN 'medio' THEN 2 ELSE 3 END)
+                     WHEN 1 THEN 'alto' WHEN 2 THEN 'medio' ELSE 'baixo' END AS risco,
+                   COUNT(*) AS total
+            FROM alerta_itens ai
+            GROUP BY ai.tipo_detectado
+            ORDER BY total DESC, ai.tipo_detectado
+            LIMIT 7
+            """
+        ).fetchall()
+        tipos_distintos = conexao_aberta.execute(
+            "SELECT COUNT(DISTINCT tipo_detectado) AS total FROM alerta_itens"
+        ).fetchone()["total"]
+        linhas_tipos_alto = conexao_aberta.execute(
+            """
+            SELECT ai.tipo_detectado AS tipo,
+                   MIN(COALESCE(NULLIF(ai.area, ''), 'Geral')) AS area,
+                   COUNT(*) AS total
             FROM alerta_itens ai
             JOIN alertas a ON a.id = ai.alerta_id
+            WHERE a.nivel_risco = 'alto'
+            GROUP BY ai.tipo_detectado
+            ORDER BY total DESC, ai.tipo_detectado
+            LIMIT 6
             """
         ).fetchall()
+        atual = conexao_aberta.execute(
+            """
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN nivel_risco = 'alto' THEN 1 ELSE 0 END), 0) AS alto,
+                   COALESCE(SUM(CASE WHEN acao = 'enviou' THEN 1 ELSE 0 END), 0) AS enviou
+            FROM alertas
+            WHERE data_hora >= ?
+            """,
+            (de_atual,),
+        ).fetchone()
+        anterior = conexao_aberta.execute(
+            """
+            SELECT COUNT(*) AS total,
+                   COALESCE(SUM(CASE WHEN nivel_risco = 'alto' THEN 1 ELSE 0 END), 0) AS alto,
+                   COALESCE(SUM(CASE WHEN acao = 'enviou' THEN 1 ELSE 0 END), 0) AS enviou
+            FROM alertas
+            WHERE data_hora >= ? AND data_hora < ?
+            """,
+            (de_anterior, de_atual),
+        ).fetchone()
+        # Só os campos necessários para a série diária/semanal, e só a janela
+        # exibida: o gráfico não precisa do restante da base.
+        linhas_serie = conexao_aberta.execute(
+            """
+            SELECT data_hora, nivel_risco, acao
+            FROM alertas
+            WHERE data_hora >= ?
+            ORDER BY data_hora
+            """,
+            (de_serie,),
+        ).fetchall()
+        linhas_ultimos = conexao_aberta.execute(
+            "SELECT * FROM alertas ORDER BY data_hora DESC LIMIT 5"
+        ).fetchall()
+        itens_ultimos = {}
+        ids_ultimos = [linha["id"] for linha in linhas_ultimos]
+        if ids_ultimos:
+            marcadores = ", ".join("?" for _ in ids_ultimos)
+            for item in conexao_aberta.execute(
+                f"""
+                SELECT alerta_id, tipo_detectado, risco, area
+                FROM alerta_itens
+                WHERE alerta_id IN ({marcadores})
+                ORDER BY id
+                """,
+                tuple(ids_ultimos),
+            ).fetchall():
+                itens_ultimos.setdefault(item["alerta_id"], []).append(dict(item))
     finally:
         conexao_aberta.close()
 
-    itens_por_alerta = {}
-    for item in itens:
-        itens_por_alerta.setdefault(item["alerta_id"], []).append(dict(item))
-
-    total = len(alertas)
-    total_alto = sum(1 for alerta in alertas if alerta["nivel_risco"] == "alto")
-    total_enviou = sum(1 for alerta in alertas if alerta["acao"] == "enviou")
+    total = int(totais["total"] or 0)
+    total_alto = int(totais["alto"] or 0)
+    total_enviou = int(totais["enviou"] or 0)
     total_cancelou = total - total_enviou
 
     por_nivel = {nivel: 0 for nivel in db.NIVEIS}
+    for linha in linhas_nivel:
+        if linha["nivel_risco"] in por_nivel:
+            por_nivel[linha["nivel_risco"]] = int(linha["total"] or 0)
+
     por_origem = {origem: 0 for origem in db.ORIGENS}
-    por_site = {}
-    for alerta in alertas:
-        if alerta["nivel_risco"] in por_nivel:
-            por_nivel[alerta["nivel_risco"]] += 1
-        if alerta["origem"] in por_origem:
-            por_origem[alerta["origem"]] += 1
-        por_site[alerta["site"]] = por_site.get(alerta["site"], 0) + 1
+    for linha in linhas_origem:
+        if linha["origem"] in por_origem:
+            por_origem[linha["origem"]] = int(linha["total"] or 0)
 
-    sites = [
-        {"site": nome, "total": quantidade}
-        for nome, quantidade in sorted(
-            por_site.items(), key=lambda item: item[1], reverse=True
-        )
-    ][:8]
-
-    # Vazamentos evitados: alertas de risco alto/médio em que o colaborador
-    # cancelou o envio. É o indicador de valor do produto para a diretoria.
-    acao_por_nivel = {
-        "alto": {"total": 0, "cancelou": 0, "enviou": 0},
-        "medio": {"total": 0, "cancelou": 0, "enviou": 0},
-    }
-    ids_alto = {alerta["id"] for alerta in alertas if alerta["nivel_risco"] == "alto"}
-
-    departamentos = {}
-    for alerta in alertas:
-        dados = departamentos.setdefault(
-            alerta["departamento"],
-            {
-                "total": 0,
-                "alto": 0,
-                "medio": 0,
-                "baixo": 0,
-                "enviou": 0,
-                "cancelou": 0,
-            },
-        )
-        dados["total"] += 1
-        if alerta["nivel_risco"] in ("alto", "medio", "baixo"):
-            dados[alerta["nivel_risco"]] += 1
-        if alerta["nivel_risco"] in acao_por_nivel:
-            registro = acao_por_nivel[alerta["nivel_risco"]]
-            registro["total"] += 1
-            if alerta["acao"] == "enviou":
-                registro["enviou"] += 1
-            else:
-                registro["cancelou"] += 1
-        if alerta["acao"] == "enviou":
-            dados["enviou"] += 1
-        else:
-            dados["cancelou"] += 1
+    sites = [{"site": linha["site"], "total": int(linha["total"] or 0)} for linha in linhas_site]
 
     por_departamento = []
-    for nome, dados in departamentos.items():
+    for linha in linhas_departamento:
+        dados = {
+            "total": int(linha["total"] or 0),
+            "alto": int(linha["alto"] or 0),
+            "medio": int(linha["medio"] or 0),
+            "baixo": int(linha["baixo"] or 0),
+            "enviou": int(linha["enviou"] or 0),
+            "cancelou": int(linha["cancelou"] or 0),
+        }
         por_departamento.append(
             {
-                "departamento": nome,
+                "departamento": linha["departamento"],
                 **dados,
                 "taxa_alto": percentual(dados["alto"], dados["total"]),
                 "taxa_envio": percentual(dados["enviou"], dados["total"]),
             }
         )
-    por_departamento.sort(key=lambda item: item["total"], reverse=True)
 
     gargalos = [
         item
@@ -1396,119 +1614,30 @@ def api_resumo():
         if item["total"] >= 3 and item["taxa_alto"] >= limiar
     ]
 
-    contagem_tipos = {}
-    for item in itens:
-        registro = contagem_tipos.setdefault(
-            item["tipo_detectado"],
-            {
-                "tipo": item["tipo_detectado"],
-                "area": item["area"] or "Geral",
-                "risco": item["risco"],
-                "total": 0,
-            },
-        )
-        registro["total"] += 1
-    tipos = sorted(contagem_tipos.values(), key=lambda item: item["total"], reverse=True)[:7]
+    tipos = [dict(linha) for linha in linhas_tipos]
+    tipos_alto = [dict(linha) for linha in linhas_tipos_alto]
 
-    # Tipos de informação envolvidos apenas nos alertas de alto risco.
-    contagem_tipos_alto = {}
-    for item in itens:
-        if item["alerta_id"] not in ids_alto:
+    # Cancelamentos após alertas de risco médio/alto — todo o período registrado.
+    acao_por_nivel = {
+        "alto": {"total": 0, "cancelou": 0, "enviou": 0},
+        "medio": {"total": 0, "cancelou": 0, "enviou": 0},
+    }
+    for linha in linhas_acao_nivel:
+        registro = acao_por_nivel.get(linha["nivel_risco"])
+        if registro is None:
             continue
-        registro = contagem_tipos_alto.setdefault(
-            item["tipo_detectado"],
-            {
-                "tipo": item["tipo_detectado"],
-                "area": item["area"] or "Geral",
-                "total": 0,
-            },
-        )
-        registro["total"] += 1
-    tipos_alto = sorted(
-        contagem_tipos_alto.values(), key=lambda item: item["total"], reverse=True
-    )[:6]
+        registro["total"] = int(linha["total"] or 0)
+        registro["enviou"] = int(linha["enviou"] or 0)
+        registro["cancelou"] = registro["total"] - registro["enviou"]
 
     dias = []
-    hoje = datetime.now(FUSO).date()
     for indice in range(periodo - 1, -1, -1):
         dia = hoje - timedelta(days=indice)
         dias.append(
-            {
-                "data": dia.isoformat(),
-                "total": 0,
-                "alto": 0,
-                "medio": 0,
-                "baixo": 0,
-                "cancelou": 0,
-            }
+            {"data": dia.isoformat(), "total": 0, "alto": 0, "medio": 0, "baixo": 0, "cancelou": 0}
         )
     indice_por_dia = {dia["data"]: numero for numero, dia in enumerate(dias)}
-    inicio_atual = hoje - timedelta(days=periodo - 1)
-    inicio_anterior = inicio_atual - timedelta(days=periodo)
-    total_periodo = 0
-    total_anterior = 0
-    enviou_periodo = 0
-    enviou_anterior = 0
-    alto_anterior = 0
-    for alerta in alertas:
-        chave = dia_local(alerta["data_hora"])
-        enviou = alerta["acao"] == "enviou"
-        if chave >= inicio_atual.isoformat():
-            total_periodo += 1
-            if enviou:
-                enviou_periodo += 1
-        elif chave >= inicio_anterior.isoformat():
-            total_anterior += 1
-            if enviou:
-                enviou_anterior += 1
-            if alerta["nivel_risco"] == "alto":
-                alto_anterior += 1
-
-        posicao = indice_por_dia.get(chave)
-        if posicao is None:
-            continue
-        dias[posicao]["total"] += 1
-        dias[posicao][alerta["nivel_risco"]] += 1
-        if alerta["acao"] == "cancelou":
-            dias[posicao]["cancelou"] += 1
-
-    if total_anterior:
-        variacao = round((total_periodo - total_anterior) / total_anterior * 100, 1)
-        direcao = "aumento" if variacao > 0 else "reducao" if variacao < 0 else "estavel"
-    else:
-        variacao = None
-        direcao = "sem_base" if total_periodo else "sem_dados"
-    taxa_envio_atual = percentual(enviou_periodo, total_periodo)
-    taxa_envio_anterior = percentual(enviou_anterior, total_anterior) if total_anterior else None
-    taxa_alto_atual = percentual(
-        sum(1 for alerta in alertas if alerta["nivel_risco"] == "alto"), total
-    )
-    taxa_alto_anterior = percentual(alto_anterior, total_anterior) if total_anterior else None
-    tendencia = {
-        "periodo": periodo,
-        "atual": total_periodo,
-        "anterior": total_anterior,
-        "variacao": variacao,
-        "direcao": direcao,
-        "taxa_envio_atual": taxa_envio_atual,
-        "taxa_envio_anterior": taxa_envio_anterior,
-        "variacao_envio": (
-            round(taxa_envio_atual - taxa_envio_anterior, 1)
-            if taxa_envio_anterior is not None
-            else None
-        ),
-        "variacao_risco": (
-            round(taxa_alto_atual - taxa_alto_anterior, 1)
-            if taxa_alto_anterior is not None
-            else None
-        ),
-    }
-
-    # Envios após o aviso, por semana: mostra se o aviso está funcionando ao
-    # longo do tempo. As seis últimas semanas entram em ordem cronológica,
-    # incluindo a semana corrente (ainda incompleta).
-    hoje_local = datetime.now(FUSO).date()
-    inicio_semana_atual = hoje_local - timedelta(days=hoje_local.weekday())
+    inicio_semana_atual = hoje - timedelta(days=hoje.weekday())
     por_semana = []
     for indice in range(5, -1, -1):
         inicio = inicio_semana_atual - timedelta(weeks=indice)
@@ -1521,39 +1650,91 @@ def api_resumo():
                 "enviou": 0,
             }
         )
-    for alerta in alertas:
-        chave = dia_local(alerta["data_hora"])
+    for linha in linhas_serie:
+        chave = dia_local(linha["data_hora"])
+        posicao = indice_por_dia.get(chave)
+        if posicao is not None:
+            dias[posicao]["total"] += 1
+            if linha["nivel_risco"] in ("alto", "medio", "baixo"):
+                dias[posicao][linha["nivel_risco"]] += 1
+            if linha["acao"] == "cancelou":
+                dias[posicao]["cancelou"] += 1
         for semana in por_semana:
             if semana["inicio"] <= chave <= semana["fim"]:
                 semana["total"] += 1
-                if alerta["acao"] == "enviou":
+                if linha["acao"] == "enviou":
                     semana["enviou"] += 1
                 break
     for semana in por_semana:
-        semana["taxa_envio"] = percentual(semana["enviou"], semana["total"])
+        # Semana sem alertas não tem taxa: fica nula para o gráfico tratar
+        # como lacuna, em vez de desenhar um ponto em 0%.
+        semana["taxa_envio"] = (
+            percentual(semana["enviou"], semana["total"]) if semana["total"] else None
+        )
 
-    vazamentos_por_nivel = []
+    periodo_total = int(atual["total"] or 0)
+    periodo_alto = int(atual["alto"] or 0)
+    periodo_enviou = int(atual["enviou"] or 0)
+    anterior_total = int(anterior["total"] or 0)
+    anterior_alto = int(anterior["alto"] or 0)
+    anterior_enviou = int(anterior["enviou"] or 0)
+
+    if anterior_total:
+        variacao = round((periodo_total - anterior_total) / anterior_total * 100, 1)
+        direcao = "aumento" if variacao > 0 else "reducao" if variacao < 0 else "estavel"
+    else:
+        variacao = None
+        direcao = "sem_base" if periodo_total else "sem_dados"
+
+    # Os dois percentuais comparam a mesma janela: período atual x período
+    # anterior. Antes, o risco atual vinha do histórico inteiro e era comparado
+    # com a janela anterior — períodos diferentes na mesma variação.
+    taxa_envio_atual = percentual(periodo_enviou, periodo_total)
+    taxa_envio_anterior = percentual(anterior_enviou, anterior_total) if anterior_total else None
+    taxa_alto_periodo = percentual(periodo_alto, periodo_total)
+    taxa_alto_anterior = percentual(anterior_alto, anterior_total) if anterior_total else None
+    tendencia = {
+        "periodo": periodo,
+        "atual": periodo_total,
+        "anterior": anterior_total,
+        "variacao": variacao,
+        "direcao": direcao,
+        "taxa_envio_atual": taxa_envio_atual,
+        "taxa_envio_anterior": taxa_envio_anterior,
+        "variacao_envio": (
+            round(taxa_envio_atual - taxa_envio_anterior, 1)
+            if taxa_envio_anterior is not None
+            else None
+        ),
+        "taxa_alto_atual": taxa_alto_periodo,
+        "taxa_alto_anterior": taxa_alto_anterior,
+        "variacao_risco": (
+            round(taxa_alto_periodo - taxa_alto_anterior, 1)
+            if taxa_alto_anterior is not None
+            else None
+        ),
+    }
+
+    cancelamentos_por_nivel = []
     for nivel in ("alto", "medio"):
         registro = acao_por_nivel[nivel]
-        vazamentos_por_nivel.append(
+        cancelamentos_por_nivel.append(
             {
                 "nivel": nivel,
                 "total": registro["total"],
                 "cancelou": registro["cancelou"],
                 "enviou": registro["enviou"],
-                "taxa_cancelamento": percentual(
-                    registro["cancelou"], registro["total"]
-                ),
+                "taxa_cancelamento": percentual(registro["cancelou"], registro["total"]),
             }
         )
-    total_risco = sum(item["total"] for item in vazamentos_por_nivel)
-    cancelados_risco = sum(item["cancelou"] for item in vazamentos_por_nivel)
-    vazamentos = {
+    total_risco = sum(item["total"] for item in cancelamentos_por_nivel)
+    cancelados_risco = sum(item["cancelou"] for item in cancelamentos_por_nivel)
+    cancelamentos = {
         "total": total_risco,
         "cancelados": cancelados_risco,
         "enviados": total_risco - cancelados_risco,
         "taxa_cancelamento": percentual(cancelados_risco, total_risco),
-        "por_nivel": vazamentos_por_nivel,
+        "por_nivel": cancelamentos_por_nivel,
     }
 
     # Cobertura do monitoramento: sem ela, ausência de alertas pode ser lida
@@ -1566,24 +1747,14 @@ def api_resumo():
         "dispositivos_ativos": db.contar_dispositivos(),
     }
 
-    ultimos = []
-    for alerta in alertas[:5]:
-        ultimos.append(
-            serializar_alerta(
-                alerta,
-                [
-                    {
-                        "tipo_detectado": item["tipo_detectado"],
-                        "risco": item["risco"],
-                        "area": item["area"],
-                    }
-                    for item in itens_por_alerta.get(alerta["id"], [])
-                ],
-            )
-        )
+    ultimos = [
+        serializar_alerta(linha, itens_ultimos.get(linha["id"], []))
+        for linha in linhas_ultimos
+    ]
 
     return jsonify(
         {
+            # Todo o período registrado.
             "total": total,
             "total_alto": total_alto,
             "total_enviou": total_enviou,
@@ -1593,19 +1764,28 @@ def api_resumo():
             "por_nivel": por_nivel,
             "por_acao": {"enviou": total_enviou, "cancelou": total_cancelou},
             "por_origem": por_origem,
-            "por_semana": por_semana,
             "por_site": sites,
-            "vazamentos": vazamentos,
+            "cancelamentos": cancelamentos,
             "tipos_alto": tipos_alto,
-            "cobertura": cobertura,
-            "tipos_distintos": len(contagem_tipos),
-            "departamentos_ativos": len(departamentos),
-            "limiar": limiar,
+            "tipos": tipos,
             "por_departamento": por_departamento,
             "gargalos": gargalos,
-            "tipos": tipos,
-            "evolucao": dias,
+            "tipos_distintos": int(tipos_distintos or 0),
+            "departamentos_ativos": len(por_departamento),
+            # Últimos `dias` — a mesma janela do gráfico de evolução.
             "periodo": periodo,
+            "periodo_dias": periodo,
+            "periodo_inicio": inicio_atual.isoformat(),
+            "periodo_fim": hoje.isoformat(),
+            "periodo_total": periodo_total,
+            "periodo_alto": periodo_alto,
+            "periodo_enviou": periodo_enviou,
+            "periodo_taxa_envio": taxa_envio_atual,
+            "periodo_taxa_alto": taxa_alto_periodo,
+            "por_semana": por_semana,
+            "cobertura": cobertura,
+            "limiar": limiar,
+            "evolucao": dias,
             "tendencia": tendencia,
             "ultimos": ultimos,
         }
@@ -1682,6 +1862,25 @@ def api_listar_alertas():
     )
 
 
+@app.get("/api/admin/alertas/contagem")
+@exigir_sessao_api
+def api_contar_alertas():
+    """Quantos alertas seriam afetados pelos filtros informados.
+
+    Serve à confirmação da exclusão por período: a interface mostra o número
+    antes de apagar qualquer coisa e desabilita o botão quando não há registros.
+    """
+    where, parametros = condicoes_de_filtro(request.args)
+    conexao_aberta = conexao()
+    try:
+        total = conexao_aberta.execute(
+            f"SELECT COUNT(*) AS total FROM alertas a{where}", parametros
+        ).fetchone()["total"]
+    finally:
+        conexao_aberta.close()
+    return jsonify({"total": int(total or 0)})
+
+
 @app.get("/api/admin/alertas/<int:alerta_id>")
 @exigir_sessao_api
 def api_detalhar_alerta(alerta_id: int):
@@ -1702,11 +1901,22 @@ def api_detalhar_alerta(alerta_id: int):
 def api_remover_alerta(alerta_id: int):
     conexao_aberta = conexao()
     try:
+        linha = conexao_aberta.execute(
+            "SELECT data_hora, departamento, site FROM alertas WHERE id = ?", (alerta_id,)
+        ).fetchone()
         cursor = conexao_aberta.execute("DELETE FROM alertas WHERE id = ?", (alerta_id,))
         conexao_aberta.commit()
         if cursor.rowcount == 0:
             return jsonify({"erro": "Alerta não encontrado."}), 404
-        registrar_atividade_admin("excluiu", "alerta", "excluiu um alerta.")
+        # O histórico administrativo registra quem excluiu, quando e qual
+        # alerta saiu. Ele fica em tabela própria e não é afetado pela exclusão.
+        descricao = f"excluiu o alerta #{alerta_id}"
+        if linha is not None:
+            descricao += (
+                f" de {hora_local(linha['data_hora'])}"
+                f" · {linha['departamento']} · {linha['site']}"
+            )
+        registrar_atividade_admin("excluiu", "alerta", descricao + ".")
         return jsonify({"mensagem": "Alerta excluído.", "removidos": cursor.rowcount})
     finally:
         conexao_aberta.close()
@@ -1725,6 +1935,10 @@ def api_limpar_por_periodo():
         raise ErroValidacao("Informe as duas datas no formato AAAA-MM-DD.") from erro
     if data_de > data_ate:
         raise ErroValidacao("A data inicial não pode ser posterior à data final.")
+    # O calendário do painel já impede dias futuros; a rota repete a regra para
+    # que nenhuma requisição direta apague registros fora do período real.
+    if data_ate > datetime.now(FUSO).date():
+        raise ErroValidacao("A data final não pode ser posterior a hoje.")
 
     inicio = limite_utc(de)
     fim = limite_utc(ate, fim=True)
@@ -1767,41 +1981,64 @@ def api_limpar_tudo():
         conexao_aberta.close()
 
 
-@app.get("/api/admin/exportar.csv")
-@exigir_sessao_api
-def api_exportar_csv():
-    where, parametros = condicoes_de_filtro(request.args)
+# O PDF monta todas as páginas em memória, então tem um teto de segurança. O
+# CSV não tem teto: é transmitido em lotes à medida que é gerado.
+LIMITE_EXPORTACAO_PDF = 20_000
+TAMANHO_LOTE_EXPORTACAO = 1_000
+
+
+def _lotes_de_alertas(where: str, parametros, separador: str = " | ", tamanho: int = TAMANHO_LOTE_EXPORTACAO):
+    """Percorre os alertas filtrados em lotes, sem carregar a base inteira.
+
+    A paginação é por chave (data_hora, id), não por OFFSET: cada lote continua
+    exatamente de onde o anterior parou, mesmo com muitos registros. Os mesmos
+    filtros da listagem são aplicados — o arquivo exportado corresponde ao que
+    a tela mostra, só que completo.
+    """
     conexao_aberta = conexao()
     try:
-        linhas = conexao_aberta.execute(
-            f"""
-            SELECT a.*, GROUP_CONCAT(ai.tipo_detectado, ' | ') AS tipos
-            FROM alertas a
-            LEFT JOIN alerta_itens ai ON ai.alerta_id = a.id
-            {where}
-            GROUP BY a.id
-            ORDER BY a.data_hora DESC
-            LIMIT 5000
-            """,
-            parametros,
-        ).fetchall()
+        ultimo = None
+        while True:
+            condicoes = []
+            valores = list(parametros)
+            if ultimo is not None:
+                condicoes.append("(a.data_hora, a.id) < (?, ?)")
+                valores.extend([ultimo[0], ultimo[1]])
+            if where.startswith(" WHERE "):
+                condicoes.append(where[len(" WHERE ") :])
+            clausula = (" WHERE " + " AND ".join(condicoes)) if condicoes else ""
+            linhas = conexao_aberta.execute(
+                f"""
+                SELECT a.*, GROUP_CONCAT(ai.tipo_detectado, '{separador}') AS tipos
+                FROM alertas a
+                LEFT JOIN alerta_itens ai ON ai.alerta_id = a.id
+                {clausula}
+                GROUP BY a.id
+                ORDER BY a.data_hora DESC, a.id DESC
+                LIMIT ?
+                """,
+                valores + [tamanho],
+            ).fetchall()
+            if not linhas:
+                break
+            yield linhas
+            if len(linhas) < tamanho:
+                break
+            ultimo = (linhas[-1]["data_hora"], linhas[-1]["id"])
     finally:
         conexao_aberta.close()
 
-    saida = io.StringIO()
-    escritor = csv.writer(saida, delimiter=";", lineterminator="\r\n")
-    escritor.writerow(
-        [
-            "Data/hora",
-            "Site",
-            "Origem",
-            "Departamento",
-            "Colaborador",
-            "Nível",
-            "Decisão",
-            "Categorias",
-        ]
-    )
+
+@app.get("/api/admin/exportar.csv")
+@exigir_sessao_api
+def api_exportar_csv():
+    """Exporta todos os alertas que correspondem aos filtros, em lotes.
+
+    Antes a consulta tinha LIMIT 5000: um arquivo aparentemente completo podia
+    omitir registros sem avisar. Agora a resposta é transmitida linha a linha,
+    então o tamanho do arquivo não fica limitado pela memória do processo.
+    """
+    where, parametros = condicoes_de_filtro(request.args)
     rotulos = {"baixo": "Baixo", "medio": "Médio", "alto": "Alto"}
     origens = {
         "texto": "Texto digitado",
@@ -1810,50 +2047,57 @@ def api_exportar_csv():
         "pdf": "Arquivo PDF",
         "anexo": "Imagem e PDF",
     }
-    for linha in linhas:
+
+    def gerar():
+        saida = io.StringIO()
+        escritor = csv.writer(saida, delimiter=";", lineterminator="\r\n")
         escritor.writerow(
             [
-                hora_local(linha["data_hora"]),
-                linha["site"],
-                origens.get(linha["origem"], "Texto digitado"),
-                linha["departamento"],
-                linha["colaborador"] or "Não informado",
-                rotulos.get(linha["nivel_risco"], linha["nivel_risco"]),
-                "Enviou" if linha["acao"] == "enviou" else "Cancelou",
-                linha["tipos"] or "",
+                "Data/hora",
+                "Site",
+                "Origem",
+                "Departamento",
+                "Colaborador",
+                "Nível",
+                "Decisão",
+                "Categorias",
             ]
         )
+        yield "\ufeff" + saida.getvalue()
+        for lote in _lotes_de_alertas(where, parametros, " | "):
+            saida.seek(0)
+            saida.truncate(0)
+            for linha in lote:
+                escritor.writerow(
+                    [
+                        hora_local(linha["data_hora"]),
+                        linha["site"],
+                        origens.get(linha["origem"], "Texto digitado"),
+                        linha["departamento"],
+                        linha["colaborador"] or "Não informado",
+                        rotulos.get(linha["nivel_risco"], linha["nivel_risco"]),
+                        "Enviou" if linha["acao"] == "enviou" else "Cancelou",
+                        linha["tipos"] or "",
+                    ]
+                )
+            yield saida.getvalue()
 
-    conteudo = "\ufeff" + saida.getvalue()
-    return Response(
-        conteudo,
-        mimetype="text/csv; charset=utf-8",
-        headers={"Content-Disposition": 'attachment; filename="alertas-sentinela.csv"'},
-    )
+    resposta = Response(stream_with_context(gerar()), mimetype="text/csv; charset=utf-8")
+    resposta.headers["Content-Disposition"] = 'attachment; filename="alertas-sentinela.csv"'
+    resposta.headers["X-Content-Type-Options"] = "nosniff"
+    return resposta
 
 
 @app.get("/api/admin/exportar.pdf")
 @exigir_sessao_api
 def api_exportar_pdf():
-    """Mesma listagem do CSV, em PDF — gerado em memória, sem dependências."""
-    where, parametros = condicoes_de_filtro(request.args)
-    conexao_aberta = conexao()
-    try:
-        linhas = conexao_aberta.execute(
-            f"""
-            SELECT a.*, GROUP_CONCAT(ai.tipo_detectado, ' · ') AS tipos
-            FROM alertas a
-            LEFT JOIN alerta_itens ai ON ai.alerta_id = a.id
-            {where}
-            GROUP BY a.id
-            ORDER BY a.data_hora DESC
-            LIMIT 5000
-            """,
-            parametros,
-        ).fetchall()
-    finally:
-        conexao_aberta.close()
+    """Mesma listagem do CSV, em PDF — gerado em memória, sem dependências.
 
+    O PDF precisa montar todas as páginas antes de responder, então usa um teto
+    de segurança. Quando ele é atingido, o próprio arquivo informa quantos
+    registros existem e que o CSV traz a base completa.
+    """
+    where, parametros = condicoes_de_filtro(request.args)
     rotulos = {"baixo": "Baixo", "medio": "Médio", "alto": "Alto"}
     origens = {
         "texto": "Texto",
@@ -1862,21 +2106,34 @@ def api_exportar_pdf():
         "pdf": "PDF",
         "anexo": "Imagem+PDF",
     }
-    registros = []
-    for linha in linhas:
-        registros.append(
-            [
-                hora_local(linha["data_hora"]),
-                linha["departamento"],
-                linha["colaborador"] or "Não informado",
-                linha["site"],
-                origens.get(linha["origem"], "Texto"),
-                rotulos.get(linha["nivel_risco"], linha["nivel_risco"]),
-                "Enviou" if linha["acao"] == "enviou" else "Cancelou",
-                linha["tipos"] or "",
-            ]
-        )
 
+    conexao_aberta = conexao()
+    try:
+        total = conexao_aberta.execute(
+            f"SELECT COUNT(*) AS total FROM alertas a{where}", parametros
+        ).fetchone()["total"]
+    finally:
+        conexao_aberta.close()
+
+    registros = []
+    for lote in _lotes_de_alertas(where, parametros, " · "):
+        for linha in lote:
+            registros.append(
+                [
+                    hora_local(linha["data_hora"]),
+                    linha["departamento"],
+                    linha["colaborador"] or "Não informado",
+                    linha["site"],
+                    origens.get(linha["origem"], "Texto"),
+                    rotulos.get(linha["nivel_risco"], linha["nivel_risco"]),
+                    "Enviou" if linha["acao"] == "enviou" else "Cancelou",
+                    linha["tipos"] or "",
+                ]
+            )
+        if len(registros) >= LIMITE_EXPORTACAO_PDF:
+            break
+
+    truncado = total > len(registros)
     filtros = []
     if request.args.get("de"):
         filtros.append("de " + request.args["de"])
@@ -1887,11 +2144,17 @@ def api_exportar_pdf():
     if request.args.get("nivel") and request.args["nivel"] != "todos":
         filtros.append("risco " + rotulos.get(request.args["nivel"], request.args["nivel"]))
 
-    subtitulo = (
-        "Auditoria de alertas · "
-        + ("1 registro" if len(registros) == 1 else f"{len(registros)} registros")
-        + (" · " + " · ".join(filtros) if filtros else " · sem filtro")
+    contagem = (
+        "1 registro" if len(registros) == 1 else f"{len(registros)} registros"
     )
+    if truncado:
+        contagem += f" de {total} (limite de {LIMITE_EXPORTACAO_PDF} por arquivo)"
+    subtitulo = "Auditoria de alertas · " + contagem
+    subtitulo += " · " + " · ".join(filtros) if filtros else " · sem filtro"
+
+    nota = "Somente metadados: o texto digitado nunca é armazenado."
+    if truncado:
+        nota += " Este PDF traz os registros mais recentes até o limite de arquivo; a exportação em CSV inclui todos os registros filtrados."
 
     conteudo = pdf.gerar_pdf(
         "Sentinela · relatório de alertas",
@@ -1907,7 +2170,7 @@ def api_exportar_pdf():
             ("Categorias", 2.4),
         ],
         registros,
-        "Somente metadados: o texto digitado nunca é armazenado.",
+        nota,
         gerado_em=datetime.now(FUSO).strftime("%d/%m/%Y %H:%M"),
     )
     return Response(
@@ -2257,11 +2520,9 @@ def api_listar_areas():
         linhas = conexao_aberta.execute(
             """
             SELECT a.id, a.nome, a.descricao,
-                   COUNT(r.id) AS total_regras,
-                   SUM(CASE WHEN r.ativo = 1 THEN 1 ELSE 0 END) AS total_ativas
+                   (SELECT COUNT(*) FROM alertas al WHERE al.departamento = a.nome)
+                       AS total_alertas
             FROM areas a
-            LEFT JOIN regras r ON r.area_id = a.id
-            GROUP BY a.id
             ORDER BY LOWER(a.nome)
             """
         ).fetchall()
@@ -2271,8 +2532,7 @@ def api_listar_areas():
                     "id": linha["id"],
                     "nome": linha["nome"],
                     "descricao": linha["descricao"] or "",
-                    "total_regras": linha["total_regras"],
-                    "total_ativas": linha["total_ativas"] or 0,
+                    "total_alertas": linha["total_alertas"],
                 }
                 for linha in linhas
             ]
@@ -2351,9 +2611,6 @@ def api_remover_area(area_id: int):
         atual = conexao_aberta.execute(
             "SELECT nome FROM areas WHERE id = ?", (area_id,)
         ).fetchone()
-        total_regras = conexao_aberta.execute(
-            "SELECT COUNT(*) AS total FROM regras WHERE area_id = ?", (area_id,)
-        ).fetchone()["total"]
         cursor = conexao_aberta.execute("DELETE FROM areas WHERE id = ?", (area_id,))
         conexao_aberta.commit()
         if cursor.rowcount == 0:
@@ -2362,11 +2619,10 @@ def api_remover_area(area_id: int):
         registrar_atividade_admin(
             "excluiu",
             "departamento",
-            f'excluiu o departamento “{atual["nome"]}” e {total_regras} '
-            + ("regra vinculada" if total_regras == 1 else "regras vinculadas")
-            + ".",
+            f'excluiu o departamento “{atual["nome"]}”. As regras continuam '
+            "ativas e os alertas anteriores foram mantidos.",
         )
-        return jsonify({"mensagem": "Área excluída.", "regras_removidas": total_regras})
+        return jsonify({"mensagem": "Área excluída.", "regras_removidas": 0})
     finally:
         conexao_aberta.close()
 
@@ -2383,10 +2639,10 @@ def api_listar_regras():
         linhas = conexao_aberta.execute(
             """
             SELECT r.id, r.area_id, r.nome, r.tipo, r.padrao, r.risco, r.ativo,
-                   a.nome AS area
+                   r.categoria, r.risco_personalizado, a.nome AS area
             FROM regras r
-            JOIN areas a ON a.id = r.area_id
-            ORDER BY LOWER(a.nome), LOWER(r.nome)
+            LEFT JOIN areas a ON a.id = r.area_id
+            ORDER BY LOWER(COALESCE(r.categoria, '')), LOWER(r.nome)
             """
         ).fetchall()
         return jsonify(
@@ -2395,10 +2651,16 @@ def api_listar_regras():
                     "id": linha["id"],
                     "area_id": linha["area_id"],
                     "area": linha["area"],
+                    "categoria": linha["categoria"],
+                    "categoria_nome": regras.CATEGORIAS_POR_SLUG.get(linha["categoria"], ""),
                     "nome": linha["nome"],
                     "tipo": linha["tipo"],
                     "padrao": linha["padrao"],
                     "risco": linha["risco"],
+                    "risco_personalizado": bool(linha["risco_personalizado"]),
+                    "validacao_adicional": regras.VALIDACAO_ADICIONAL.get(
+                        linha["nome"], ""
+                    ),
                     "ativo": bool(linha["ativo"]),
                 }
                 for linha in linhas
@@ -2409,10 +2671,12 @@ def api_listar_regras():
 
 
 def validar_regra(corpo: dict) -> dict:
-    try:
-        area_id = int(corpo.get("area_id"))
-    except (TypeError, ValueError) as erro:
-        raise ErroValidacao("Selecione uma área válida.") from erro
+    # Regras são globais: valem para todos os colaboradores, qualquer que seja
+    # o departamento. O cadastro não exige (nem aceita) vínculo com área; a
+    # natureza da informação fica na categoria.
+    categoria = str(corpo.get("categoria") or "").strip()
+    if categoria not in regras.CATEGORIAS_POR_SLUG:
+        raise ErroValidacao("Selecione uma categoria de informação válida.")
 
     nome = texto_obrigatorio(corpo.get("nome"), "Nome da regra", 80)
     tipo = validar_tipo_regra(corpo.get("tipo"))
@@ -2424,7 +2688,7 @@ def validar_regra(corpo: dict) -> dict:
         validar_regex(padrao)
 
     return {
-        "area_id": area_id,
+        "categoria": categoria,
         "nome": nome,
         "tipo": tipo,
         "padrao": padrao,
@@ -2433,34 +2697,25 @@ def validar_regra(corpo: dict) -> dict:
     }
 
 
-def area_existe(conexao_aberta, area_id: int) -> bool:
-    return (
-        conexao_aberta.execute("SELECT id FROM areas WHERE id = ?", (area_id,)).fetchone()
-        is not None
-    )
-
-
 @app.post("/api/admin/regras")
 @exigir_sessao_api
 def api_criar_regra():
     dados = validar_regra(ler_corpo())
     conexao_aberta = conexao()
     try:
-        if not area_existe(conexao_aberta, dados["area_id"]):
-            raise ErroValidacao("Selecione uma área válida.")
         novo_id = db.inserir_id(
             conexao_aberta,
             """
-            INSERT INTO regras (area_id, nome, tipo, padrao, risco, ativo)
+            INSERT INTO regras (nome, tipo, padrao, risco, ativo, categoria)
             VALUES (?, ?, ?, ?, ?, ?)
             """,
             (
-                dados["area_id"],
                 dados["nome"],
                 dados["tipo"],
                 dados["padrao"],
                 dados["risco"],
                 dados["ativo"],
+                dados["categoria"],
             ),
         )
         conexao_aberta.commit()
@@ -2478,35 +2733,43 @@ def api_atualizar_regra(regra_id: int):
     conexao_aberta = conexao()
     try:
         atual = conexao_aberta.execute(
-            "SELECT area_id, nome, tipo, padrao, risco, ativo FROM regras WHERE id = ?",
+            "SELECT nome, tipo, padrao, risco, ativo, categoria FROM regras WHERE id = ?",
             (regra_id,),
         ).fetchone()
         if not atual:
             return jsonify({"erro": "Regra não encontrada."}), 404
-        if not area_existe(conexao_aberta, dados["area_id"]):
-            raise ErroValidacao("Selecione uma área válida.")
 
         campos_alterados = any(
             dados[campo] != atual[campo]
-            for campo in ("area_id", "nome", "tipo", "padrao", "risco")
+            for campo in ("categoria", "nome", "tipo", "padrao", "risco")
         )
         mudou_ativo = dados["ativo"] != atual["ativo"]
         if not campos_alterados and not mudou_ativo:
             return jsonify({"mensagem": "Regra atualizada."})
 
+        # Só um risco diferente do padrão vira personalizado; assim uma
+        # atualização de matriz pode corrigir o padrão sem tocar na escolha
+        # deliberada do administrador.
+        risco_personalizado = (
+            0
+            if regras.RISCOS_PADRAO.get(dados["nome"]) == dados["risco"]
+            else 1
+        )
         conexao_aberta.execute(
             """
             UPDATE regras
-            SET area_id = ?, nome = ?, tipo = ?, padrao = ?, risco = ?, ativo = ?
+            SET categoria = ?, nome = ?, tipo = ?, padrao = ?, risco = ?, ativo = ?,
+                risco_personalizado = ?
             WHERE id = ?
             """,
             (
-                dados["area_id"],
+                dados["categoria"],
                 dados["nome"],
                 dados["tipo"],
                 dados["padrao"],
                 dados["risco"],
                 dados["ativo"],
+                risco_personalizado,
                 regra_id,
             ),
         )
@@ -2542,7 +2805,7 @@ def api_remover_regra(regra_id: int):
     conexao_aberta = conexao()
     try:
         atual = conexao_aberta.execute(
-            "SELECT area_id, nome, tipo, padrao, risco, ativo FROM regras WHERE id = ?",
+            "SELECT nome FROM regras WHERE id = ?",
             (regra_id,),
         ).fetchone()
         if not atual:
@@ -2862,6 +3125,11 @@ def api_sincronizar_dispositivos():
         }
     )
 
+
+# ---------------------------------------------------------------------------
+# Modo demonstração (isolado: estado fictício em memória, sem banco)
+# ---------------------------------------------------------------------------
+app.register_blueprint(DEMO_BP)
 
 # ---------------------------------------------------------------------------
 # Inicialização

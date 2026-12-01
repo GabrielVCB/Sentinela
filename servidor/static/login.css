@@ -13,14 +13,17 @@
   background: rgba(244, 245, 241, 0.92);
 }
 
+/* Mesma altura útil do cabeçalho da landing (68px, sem preenchimento
+   vertical) e mesmo eixo horizontal: a marca fica na posição exata da
+   landing, com as mesmas proporções entre símbolo e nome. */
 .login-topo-linha {
   display: flex;
   align-items: center;
   width: 100%;
   max-width: 1240px;
-  min-height: 79px;
+  min-height: 68px;
   margin: 0 auto;
-  padding: 18px 32px;
+  padding: 0 32px;
 }
 
 .login-topo .marca-bloco {
@@ -32,8 +35,8 @@
 }
 
 .login-topo .marca-olhos {
-  width: 38px;
-  height: 38px;
+  width: 34px;
+  height: 34px;
   flex: 0 0 auto;
 }
 
@@ -139,11 +142,12 @@
   border-color: #c6cbc0;
 }
 
+/* Foco padrão do sistema: 2px de verde para dentro do campo, sem halo. */
 .login-pagina .formulario-login input[type="text"]:focus,
 .login-pagina .formulario-login input[type="password"]:focus {
   border-color: #01986d;
   outline: none;
-  box-shadow: 0 0 0 2px rgba(1, 152, 109, 0.12);
+  box-shadow: inset 0 0 0 1px #01986d;
 }
 
 .login-pagina .mensagem-erro {
@@ -220,13 +224,13 @@
 
 @media (max-width: 620px) {
   .login-topo-linha {
-    min-height: 67px;
-    padding: 14px 20px;
+    min-height: 60px;
+    padding: 0 20px;
   }
 
   .login-topo .marca-olhos {
-    width: 32px;
-    height: 32px;
+    width: 28px;
+    height: 28px;
   }
 
   .login-topo .marca {

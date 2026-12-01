@@ -118,6 +118,34 @@ async function testarConexao() {
   }
 }
 
+/**
+ * Estado do campo de entrada na aba ativa.
+ *
+ * O content script informa ao service worker quando encontra (ou deixa de
+ * encontrar) o compositor. A mensagem só aparece quando a página é uma IA
+ * monitorada e o campo não foi localizado — páginas fora da política não
+ * enviam estado e portanto não mostram nada.
+ */
+async function carregarCampoDaPagina() {
+  const aviso = elementos.avisoCampo;
+  if (!aviso || !chrome.tabs || typeof chrome.tabs.query !== "function") return;
+  try {
+    const abas = await chrome.tabs.query({ active: true, currentWindow: true });
+    const aba = abas && abas[0];
+    if (!aba || aba.id === undefined || aba.id === null) {
+      aviso.hidden = true;
+      return;
+    }
+    const resposta = await enviar({ tipo: "OBTER_ESTADO_CAMPO", tabId: aba.id });
+    const campo = resposta && resposta.ok ? resposta.campo : null;
+    // Sem estado registrado: a página não está configurada para monitoramento
+    // (ou o content script ainda não terminou a primeira varredura).
+    aviso.hidden = !campo || Boolean(campo.encontrado);
+  } catch (erro) {
+    aviso.hidden = true;
+  }
+}
+
 document.addEventListener("DOMContentLoaded", function () {
   elementos.statusTexto = document.getElementById("status-texto");
   elementos.monitoramento = document.getElementById("monitoramento");
@@ -128,8 +156,17 @@ document.addEventListener("DOMContentLoaded", function () {
   elementos.testar = document.getElementById("testar");
   elementos.opcoes = document.getElementById("opcoes");
   elementos.resultadoTeste = document.getElementById("resultado-teste");
+  elementos.avisoCampo = document.getElementById("aviso-campo");
 
   elementos.testar.addEventListener("click", testarConexao);
+
+  // A primeira varredura do content script pode terminar depois de o popup
+  // abrir: reconsulta sem exigir que o usuário feche e abra de novo.
+  void carregarCampoDaPagina();
+  const timerCampo = setInterval(carregarCampoDaPagina, 3000);
+  window.addEventListener("unload", function () {
+    clearInterval(timerCampo);
+  });
   elementos.opcoes.addEventListener("click", function () {
     chrome.runtime.openOptionsPage();
     window.close();

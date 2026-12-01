@@ -6,63 +6,73 @@
       "regras": [
         {
           "nome": "CPF",
+          "categoria": "dados-pessoais",
           "tipo": "regex",
-          "padrao": "\\b\\d{3}\\.?\\d{3}\\.?\\d{3}-?\\d{2}\\b",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "\\b\\d{3}\\.?\\d{3}\\.?\\d{3}-?\\d{2}\\b"
         },
         {
           "nome": "Nome do colaborador",
+          "categoria": "dados-pessoais",
           "tipo": "palavra-chave",
-          "padrao": "nome do funcionário, nome do colaborador, ficha do colaborador, employee name, employee record, staff name",
-          "risco": "baixo"
+          "risco": "baixo",
+          "padrao": "nome do colaborador, nome do funcionário, ficha do colaborador, cadastro do colaborador, employee name, staff name"
         },
         {
           "nome": "Cargo ou função",
+          "categoria": "dados-pessoais",
           "tipo": "palavra-chave",
-          "padrao": "cargo atual, função exercida, cargo de, job title, job role, position at the company",
-          "risco": "baixo"
+          "risco": "baixo",
+          "padrao": "cargo atual, cargo do colaborador, função exercida, job title, job role"
         },
         {
           "nome": "Salário",
+          "categoria": "dados-pessoais",
           "tipo": "palavra-chave",
-          "padrao": "salário, salario, remuneração, remuneracao, holerite, contracheque, salary, payroll, compensation, payslip, wage",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "salário do colaborador, salário do funcionário, folha salarial, folha de pagamento, holerite, contracheque, demonstrativo de pagamento, remuneração confidencial, payroll, payslip"
         },
         {
           "nome": "Dados bancários",
+          "categoria": "dados-pessoais",
           "tipo": "palavra-chave",
-          "padrao": "dados bancários, dados bancarios, agência, agencia, conta salário, conta salario, chave pix, bank account, account number, routing number, iban, sort code",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "dados bancários, agência e conta, conta bancária, conta salário, chave pix, bank account, account number, iban, swift"
         },
         {
           "nome": "Documento de identidade",
+          "categoria": "dados-pessoais",
           "tipo": "palavra-chave",
-          "padrao": "carteira de identidade, documento de identidade, rg, cnh, passaporte, passport, driver's license, national id, social security",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "carteira de identidade, documento de identidade, rg, cnh, passaporte, passport, driver's license, national id"
         },
         {
           "nome": "Data de nascimento",
+          "categoria": "dados-pessoais",
           "tipo": "palavra-chave",
-          "padrao": "data de nascimento, nascimento, date of birth, birth date, dob",
-          "risco": "medio"
+          "risco": "medio",
+          "padrao": "data de nascimento, nascimento do colaborador, date of birth, birth date"
         },
         {
           "nome": "Endereço residencial",
+          "categoria": "dados-pessoais",
           "tipo": "palavra-chave",
-          "padrao": "endereço residencial, endereco residencial, endereço completo, home address, street address, residential address",
-          "risco": "medio"
+          "risco": "medio",
+          "padrao": "endereço residencial, endereço completo do colaborador, home address, residential address"
         },
         {
           "nome": "Dados de saúde",
+          "categoria": "dados-sensiveis",
           "tipo": "palavra-chave",
-          "padrao": "dados de saúde, dados de saude, diagnóstico, diagnostico, atestado médico, atestado medico, licença médica, licenca medica, biometria, health data, medical record, diagnosis, sick leave, biometric",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "dados de saúde, laudo médico, prontuário médico, resultado de exame, diagnóstico clínico, atestado médico, licença médica, dados biométricos, informação biométrica, medical record, health data"
         },
         {
           "nome": "Avaliação de desempenho",
+          "categoria": "dados-pessoais",
           "tipo": "palavra-chave",
-          "padrao": "avaliação de desempenho, avaliacao de desempenho, feedback do gestor, performance review, employee evaluation",
-          "risco": "medio"
+          "risco": "medio",
+          "padrao": "avaliação de desempenho, feedback do gestor, performance review, employee evaluation"
         }
       ]
     },
@@ -72,45 +82,52 @@
       "regras": [
         {
           "nome": "Nome de conta ou departamento",
+          "categoria": "financeiro",
           "tipo": "palavra-chave",
-          "padrao": "centro de custo, nome da conta, setor financeiro, cost center, account name, finance department",
-          "risco": "baixo"
+          "risco": "baixo",
+          "padrao": "centro de custo, nome da conta contábil, plano de contas, cost center"
         },
         {
           "nome": "Valor de despesa",
+          "categoria": "financeiro",
           "tipo": "regex",
-          "padrao": "(?:R\\$|US\\$)\\s?\\d[\\d.,]*|\\$\\s?\\d[\\d.,]{2,}",
-          "risco": "medio"
+          "risco": "medio",
+          "padrao": "(?:R\\$|US\\$)\\s?\\d{1,3}(?:\\.\\d{3})+(?:,\\d{2})?|(?:R\\$|US\\$)\\s?\\d{4,}(?:[.,]\\d{2})?"
         },
         {
           "nome": "Orçamento interno",
+          "categoria": "financeiro",
           "tipo": "palavra-chave",
-          "padrao": "orçamento, orcamento, budget, budget plan, planejamento orçamentário",
-          "risco": "medio"
+          "risco": "medio",
+          "padrao": "orçamento interno, orçamento confidencial, planejamento orçamentário, planejamento orçamentário interno, verba aprovada, orçamento corporativo, budget plan"
         },
         {
           "nome": "Faturamento",
+          "categoria": "financeiro",
           "tipo": "palavra-chave",
-          "padrao": "faturamento, receita bruta, receita anual, revenue, gross revenue, annual revenue, sales figures",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "faturamento interno, faturamento mensal da empresa, receita não divulgada, resultado financeiro confidencial, demonstrativo financeiro interno, receita bruta, gross revenue, annual revenue"
         },
         {
           "nome": "Dados bancários da empresa",
+          "categoria": "financeiro",
           "tipo": "palavra-chave",
-          "padrao": "dados bancários da empresa, dados bancarios da empresa, conta da empresa, cnpj, company bank account, business account, swift code",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "dados bancários da empresa, conta bancária da empresa, conta da empresa, company bank account, business account"
         },
         {
           "nome": "Nota fiscal ou pedido",
+          "categoria": "financeiro",
           "tipo": "palavra-chave",
-          "padrao": "nota fiscal, pedido de compra, purchase order, invoice number, billing details",
-          "risco": "medio"
+          "risco": "medio",
+          "padrao": "nota fiscal, pedido de compra, purchase order, invoice number, billing details"
         },
         {
           "nome": "Previsão de resultados",
+          "categoria": "financeiro",
           "tipo": "palavra-chave",
-          "padrao": "previsão de resultados, previsao de resultados, projeção de receita, projecao de receita, guidance, earnings forecast, profit forecast",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "previsão de resultados, projeção de receita, projeção financeira, resultado projetado, guidance, earnings forecast"
         }
       ]
     },
@@ -120,63 +137,73 @@
       "regras": [
         {
           "nome": "Nome de software",
+          "categoria": "infraestrutura",
           "tipo": "palavra-chave",
-          "padrao": "versão do software, versao do software, licença do software, software version, software license",
-          "risco": "baixo"
+          "risco": "baixo",
+          "padrao": "versão do software, licença do software, software version, software license"
         },
         {
           "nome": "Mensagem de erro genérica",
+          "categoria": "infraestrutura",
           "tipo": "palavra-chave",
-          "padrao": "mensagem de erro, erro 500, stack trace, error message, exception, error log, traceback",
-          "risco": "baixo"
+          "risco": "medio",
+          "padrao": "mensagem de erro, erro 500, stack trace, traceback, error log"
         },
         {
           "nome": "Endereço de servidor interno",
+          "categoria": "infraestrutura",
           "tipo": "regex",
-          "padrao": "\\b(?:10|192\\.168)\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\b|\\b172\\.(?:1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3}\\b",
-          "risco": "alto"
+          "risco": "medio",
+          "padrao": "\\b(?:10(?:\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){3}|172\\.(?:1[6-9]|2\\d|3[01])(?:\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){2}|192\\.168(?:\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)){2})\b"
         },
         {
           "nome": "Código-fonte interno",
+          "categoria": "infraestrutura",
           "tipo": "palavra-chave",
-          "padrao": "código-fonte, codigo fonte, repositório interno, repositorio interno, branch privada, source code, private repository, proprietary code, internal repo",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "código-fonte interno, código-fonte proprietário, repositório interno, repositório privado, branch privada, proprietary source code, internal repository"
         },
         {
           "nome": "Senha ou credencial",
+          "categoria": "credenciais",
           "tipo": "regex",
-          "padrao": "(?:senha|password|passwd|pwd|credencial|credential)\\s*[:=]",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "(?:senha|password|passwd|pwd|credencial|credenciais|credential)\\s*[:=]\\s*[\"\\']?\\S{3,}"
         },
         {
           "nome": "Token ou chave de API",
+          "categoria": "credenciais",
           "tipo": "regex",
-          "padrao": "\\b(?:sk-[A-Za-z0-9_-]{10,}|AKIA[A-Z0-9]{12,}|ghp_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,})",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "\\b(?:sk-[A-Za-z0-9_-]{10,}|AKIA[A-Z0-9]{12,}|ghp_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,})|(?:access_token|client_secret|api_key|apikey|database_password)\\s*[:=]\\s*[\\\"']?[A-Za-z0-9_\\-\\.]{8,}"
         },
         {
           "nome": "Chave privada",
+          "categoria": "credenciais",
           "tipo": "regex",
-          "padrao": "-----BEGIN (?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY(?: BLOCK)?-----[\\s\\S]{64,}"
         },
         {
           "nome": "String de conexão",
+          "categoria": "credenciais",
           "tipo": "regex",
-          "padrao": "(?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?|redis|amqp|mssql)://[^\\s\\\"']+",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "(?:postgres(?:ql)?|mysql|mongodb(?:\\+srv)?|redis|amqp|mssql)://[^\\s\\\"']{6,}"
         },
         {
           "nome": "URL com token de sessão",
+          "categoria": "credenciais",
           "tipo": "regex",
-          "padrao": "https?://[^\\s'\\\"<>]*[?&](?:token|access_token|signature|X-Amz-Signature|sig|key)=[^\\s&]+",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "https?://[^\\s'\\\"<>]*[?&](?:token|access_token|signature|X-Amz-Signature|sig|key)=[^\\s&]+"
         },
         {
           "nome": "Credencial em URL",
+          "categoria": "credenciais",
           "tipo": "regex",
-          "padrao": "\\b[a-z0-9._%-]+:[^\\s@/]{4,}@[a-z0-9.-]+\\.[a-z]{2,}\\b",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "\\b[a-z0-9._%-]+:[^\\s@/]{4,}@[a-z0-9.-]+\\.[a-z]{2,}\\b"
         }
       ]
     },
@@ -186,45 +213,52 @@
       "regras": [
         {
           "nome": "Documento confidencial",
+          "categoria": "juridico",
           "tipo": "palavra-chave",
-          "padrao": "confidencial, uso interno, não divulgar, nao divulgar, nda, confidential, internal use only, do not distribute, restricted",
-          "risco": "medio"
+          "risco": "medio",
+          "padrao": "documento confidencial, estritamente confidencial, uso interno, não divulgar, nda, confidential, internal use only, do not distribute"
         },
         {
           "nome": "Código de verificação ou MFA",
+          "categoria": "credenciais",
           "tipo": "palavra-chave",
-          "padrao": "código de verificação, codigo de verificacao, código de recuperação, codigo de recuperacao, one-time password, otp, 2fa code, mfa code, recovery code",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "código de verificação, código de recuperação, código de autenticação, one-time password, otp code, 2fa code, authenticator code"
         },
         {
           "nome": "Dump ou backup de banco",
+          "categoria": "infraestrutura",
           "tipo": "palavra-chave",
-          "padrao": "dump do banco, backup do banco, exportação do banco, exportacao do banco, database dump, database backup, sql dump, .sql, .bak",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "dump do banco, backup do banco, exportação do banco, database dump, database backup, backup.sql, pg_dump, mysqldump"
         },
         {
           "nome": "Dados de clientes",
+          "categoria": "dados-pessoais",
           "tipo": "palavra-chave",
-          "padrao": "lista de clientes, base de clientes, dados de clientes, exportação do crm, exportacao do crm, leads, customer list, client list, customer database, prospect list",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "lista de clientes, base de clientes, dados de clientes, exportação do crm, customer list, customer data"
         },
         {
           "nome": "Acesso remoto ou VPN",
+          "categoria": "credenciais",
           "tipo": "palavra-chave",
-          "padrao": "credenciais de vpn, acesso vpn, acesso remoto, remote access, vpn credentials, rdp, ssh access",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "credenciais de vpn, acesso vpn, vpn credentials, chave ssh, chave privada ssh, senha do servidor"
         },
         {
           "nome": "Relatório de vulnerabilidade",
+          "categoria": "infraestrutura",
           "tipo": "palavra-chave",
-          "padrao": "relatório de vulnerabilidade, relatorio de vulnerabilidade, cve-, exploit, penetration test, pentest, security audit",
-          "risco": "medio"
+          "risco": "alto",
+          "padrao": "relatório de vulnerabilidade, relatório de vulnerabilidade crítica, vulnerabilidade não corrigida, penetration test, pentest, security report"
         },
         {
           "nome": "Arquivo de ambiente",
+          "categoria": "credenciais",
           "tipo": "palavra-chave",
-          "padrao": ".env, variáveis de ambiente, variaveis de ambiente, environment variables, dotenv, secrets manager",
-          "risco": "medio"
+          "risco": "alto",
+          "padrao": ".env, arquivo de ambiente, variáveis de ambiente, environment variables, dotenv, secrets manager"
         }
       ]
     },
@@ -234,33 +268,38 @@
       "regras": [
         {
           "nome": "Nome de fornecedor",
+          "categoria": "juridico",
           "tipo": "palavra-chave",
-          "padrao": "fornecedor, prestador de serviço, prestador de servico, supplier, vendor, third-party contract",
-          "risco": "baixo"
+          "risco": "baixo",
+          "padrao": "nome do fornecedor, cadastro do fornecedor, contrato com fornecedor, supplier name, vendor name"
         },
         {
           "nome": "Número de contrato",
+          "categoria": "juridico",
           "tipo": "palavra-chave",
-          "padrao": "número do contrato, numero do contrato, contrato nº, contrato n°, contract number, agreement number",
-          "risco": "medio"
+          "risco": "medio",
+          "padrao": "número do contrato, contrato nº, contract number, agreement number"
         },
         {
           "nome": "Valor de contrato",
+          "categoria": "juridico",
           "tipo": "palavra-chave",
-          "padrao": "valor do contrato, valor contratual, contract value, contract amount, total contract value",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "valor do contrato, valor contratual, contract value, contract amount, total contract value"
         },
         {
           "nome": "Cláusulas contratuais",
+          "categoria": "juridico",
           "tipo": "palavra-chave",
-          "padrao": "cláusula, clausula, cláusulas contratuais, clausulas contratuais, contract clause, nda terms, indemnity clause",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "cláusula confidencial, cláusula de confidencialidade, cláusulas contratuais, minuta contratual, contrato sob sigilo, parecer jurídico confidencial, contract clause, indemnity clause, nda terms"
         },
         {
           "nome": "Processo judicial",
+          "categoria": "juridico",
           "tipo": "palavra-chave",
-          "padrao": "processo judicial, ação judicial, acao judicial, litigation, lawsuit, settlement, legal claim",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "processo judicial sob sigilo, processo judicial confidencial, acordo judicial confidencial, litigation hold, settlement agreement, legal claim"
         }
       ]
     },
@@ -270,33 +309,38 @@
       "regras": [
         {
           "nome": "Nome de projeto interno",
+          "categoria": "estrategia",
           "tipo": "palavra-chave",
-          "padrao": "projeto interno, codinome do projeto, nome do projeto, project code name, internal project, confidential project",
-          "risco": "medio"
+          "risco": "medio",
+          "padrao": "projeto interno, codinome do projeto, nome do projeto, project code name, internal project, confidential project"
         },
         {
           "nome": "Cronograma de projeto",
+          "categoria": "estrategia",
           "tipo": "palavra-chave",
-          "padrao": "cronograma, roadmap, marcos do projeto, project timeline, launch schedule, milestones",
-          "risco": "medio"
+          "risco": "medio",
+          "padrao": "cronograma do projeto, cronograma interno, roadmap, marcos do projeto, project timeline, launch schedule, milestones"
         },
         {
           "nome": "Produto não lançado",
+          "categoria": "estrategia",
           "tipo": "palavra-chave",
-          "padrao": "produto não lançado, produto nao lancado, lançamento confidencial, lancamento confidencial, unreleased product, unannounced product, stealth launch",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "produto não lançado, lançamento confidencial, produto em desenvolvimento confidencial, unreleased product"
         },
         {
           "nome": "Estratégia de negócio",
+          "categoria": "estrategia",
           "tipo": "palavra-chave",
-          "padrao": "estratégia, estrategia, plano estratégico, plano estrategico, fusão, fusao, aquisição, aquisicao, business strategy, strategic plan, merger, acquisition, go-to-market",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "plano estratégico interno, planejamento estratégico reservado, estratégia comercial confidencial, estratégia de aquisição, plano de expansão não divulgado, negociação de aquisição, business strategy confidential, acquisition plan"
         },
         {
           "nome": "Precificação ou proposta",
+          "categoria": "estrategia",
           "tipo": "palavra-chave",
-          "padrao": "precificação, precificacao, tabela de preços, tabela de precos, proposta comercial, pricing, price list, quote, commercial proposal",
-          "risco": "alto"
+          "risco": "alto",
+          "padrao": "precificação interna, tabela de preços interna, proposta comercial confidencial, margem de lucro confidencial, custo unitário interno, internal price list, pricing interno"
         }
       ]
     }

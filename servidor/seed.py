@@ -12,8 +12,13 @@ As funções têm os mesmos nomes de antes para manter regras.py legível, mas o
 MATRIZ = []
 
 
-def criar(nome, area, tipo, padrao, risco, ativo=True):
-    """Registra uma regra da semente e devolve o dicionário criado."""
+def criar(nome, area, tipo, padrao, risco, ativo=True, categoria=None):
+    """Registra uma regra da semente e devolve o dicionário criado.
+
+    `area` é apenas a origem ilustrativa da matriz pública: as regras são
+    globais e o cadastro administrativo não exige departamento. A natureza da
+    informação fica em `categoria`.
+    """
     proximo_id = max([regra["id"] for regra in MATRIZ], default=0) + 1
     regra = {
         "id": proximo_id,
@@ -23,6 +28,7 @@ def criar(nome, area, tipo, padrao, risco, ativo=True):
         "padrao": padrao,
         "risco": risco,
         "ativo": ativo,
+        "categoria": categoria,
     }
     MATRIZ.append(regra)
     return regra

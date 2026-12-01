@@ -1,17 +1,17 @@
 /* Sentinela — estilos do popup e da página de opções (minimalismo). */
 :root {
   color-scheme: light;
-  --marca: #01986d;
-  --marca-claro: #20c99d;
-  --marca-escuro: #086b55;
-  --grafite-sentinela: #01986d;
+  --marca: #0aa77f;
+  --marca-claro: #3fc4a4;
+  --marca-escuro: #067a5e;
+  --grafite-sentinela: #0aa77f;
   --papel: #f7f8f7;
   --tinta: #16201d;
   --cinza: #4d5a55;
   --cinza-claro: #6e7b76;
   --linha: #dce4e0;
   --linha-forte: #c4cfca;
-  --baixo: #01986d;
+  --baixo: #0aa77f;
   --medio: #e5a13d;
   --alto: #d94b58;
   --papel-2: #eef2f0;
@@ -26,11 +26,11 @@ html[data-tema="escuro"] {
   --tinta-suave: #cfd8d3;
   --linha: #344238;
   --linha-forte: #43544a;
-  --marca: #20c99d;
-  --marca-claro: #20c99d;
-  --marca-escuro: #20c99d;
-  --grafite-sentinela: #20c99d;
-  --baixo: #20c99d;
+  --marca: #2fc9a4;
+  --marca-claro: #2fc9a4;
+  --marca-escuro: #2fc9a4;
+  --grafite-sentinela: #2fc9a4;
+  --baixo: #2fc9a4;
   --medio: #e5a13d;
   --alto: #f07a84;
   color-scheme: dark;
@@ -183,10 +183,10 @@ body.popup {
   white-space: nowrap;
 }
 
+/* O estado de conexão usa a mesma lógica visual de "Ativo": as classes
+   status-ok/status-erro/status-neutro definem cor e contraste nos dois temas. */
 #status-texto {
-  margin-top: 6px;
   line-height: 1.5;
-  color: var(--cinza);
   text-transform: none;
   letter-spacing: 0;
   font-size: 10px;
@@ -266,13 +266,13 @@ html[data-tema="escuro"] .botao:hover {
 html[data-tema="escuro"] .botao.primario {
   background: var(--marca);
   border-color: var(--marca);
-  color: #10201b;
+  color: #08211a;
 }
 
 html[data-tema="escuro"] .botao.primario:hover {
   background: color-mix(in srgb, var(--marca) 88%, #fff);
   border-color: color-mix(in srgb, var(--marca) 88%, #fff);
-  color: #10201b;
+  color: #08211a;
 }
 
 html[data-tema="escuro"] .botao.marca {
@@ -327,8 +327,8 @@ html[data-tema="escuro"] .botao.marca:hover {
 }
 
 .switch input:checked + .trilho {
-  background: var(--tinta);
-  border-color: var(--tinta);
+  background: var(--marca);
+  border-color: var(--marca);
 }
 
 .switch input:checked + .trilho .bolinha {
@@ -722,10 +722,10 @@ html[data-tema="escuro"] .esqueleto {
 /* ------------------------- 5.0 · Sistema visual ------------------------- */
 
 :root {
-  --marca: #01986d;
-  --marca-acao: #017f5b;
-  --marca-claro: #20c99d;
-  --marca-escuro: #086b55;
+  --marca: #0aa77f;
+  --marca-acao: #0aa77f;
+  --marca-claro: #3fc4a4;
+  --marca-escuro: #067a5e;
   --texto-marca: #ffffff;
   --sans: Inter, -apple-system, "Segoe UI", Roboto, sans-serif;
   --serif: Georgia, "Times New Roman", serif;
@@ -739,8 +739,8 @@ html[data-tema="escuro"] .esqueleto {
   --cinza-claro: #6e7b76;
   --linha: #dce4e0;
   --linha-forte: #c4cfca;
-  --baixo: #01986d;
-  --baixo-bg: #e7f6f0;
+  --baixo: #0aa77f;
+  --baixo-bg: #e6f5ef;
   --medio: #e5a13d;
   --medio-bg: #fbf3e5;
   --alto: #d94b58;
@@ -760,12 +760,12 @@ html[data-tema="escuro"] {
   --cinza-claro: #7f8a86;
   --linha: #1c2321;
   --linha-forte: #29322f;
-  --marca: #20c99d;
-  --marca-acao: #20c99d;
-  --marca-claro: #20c99d;
-  --marca-escuro: #20c99d;
-  --texto-marca: #10201b;
-  --baixo: #20c99d;
+  --marca: #2fc9a4;
+  --marca-acao: #2fc9a4;
+  --marca-claro: #2fc9a4;
+  --marca-escuro: #2fc9a4;
+  --texto-marca: #08211a;
+  --baixo: #2fc9a4;
   --baixo-bg: #0c231d;
   --medio: #e5a13d;
   --medio-bg: #241c10;
@@ -801,9 +801,7 @@ body {
 }
 
 .botao:focus-visible,
-.switch input:focus-visible + .trilho,
-input:focus-visible,
-select:focus-visible {
+.switch input:focus-visible + .trilho {
   outline: 2px solid var(--marca);
   outline-offset: 2px;
 }
@@ -840,18 +838,32 @@ select {
   min-height: 38px;
   border-radius: 6px;
   border-color: var(--linha-forte);
-  background: var(--superficie);
+  background-color: var(--superficie);
   color: var(--tinta);
   padding: 8px 10px;
 }
 
+/* Seta do seletor de departamento: chevron discreto, alinhado ao centro do
+   campo, no mesmo tom da borda. */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 30px;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%236e7b76' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  cursor: pointer;
+}
+
+/* Foco padrão de todo o sistema: borda verde de 2px desenhada para dentro do
+   campo, sem halo externo e sem mudar a altura. */
 input[type="text"]:focus,
 input[type="url"]:focus,
 input[type="password"]:focus,
 select:focus {
   border-color: var(--marca);
   outline: none;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--marca) 16%, transparent);
+  box-shadow: inset 0 0 0 1px var(--marca);
 }
 
 input::placeholder {
@@ -923,11 +935,16 @@ input::placeholder {
   z-index: 1;
   width: 13px;
   height: 13px;
+  opacity: 0.6;
   transition: color 0.18s ease, opacity 0.18s ease;
 }
 
-.tema-lua {
-  opacity: 0.65;
+/* O tema ativo é sempre o único ícone verde. No claro é o sol; no escuro,
+   a lua. O fundo suave do selecionado acompanha o mesmo princípio. */
+.tema-alternador input:not(:checked) + .tema-trilho .tema-sol,
+.tema-alternador input:checked + .tema-trilho .tema-lua {
+  color: var(--marca-escuro);
+  opacity: 1;
 }
 
 .tema-bolinha {
@@ -937,22 +954,13 @@ input::placeholder {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: var(--superficie);
+  background: var(--baixo-bg);
   box-shadow: 0 1px 3px rgba(16, 32, 27, 0.24);
-  transition: transform 0.18s ease;
+  transition: transform 0.18s ease, background-color 0.18s ease;
 }
 
 .tema-alternador input:checked + .tema-trilho .tema-bolinha {
   transform: translateX(32px);
-}
-
-.tema-alternador input:checked + .tema-trilho .tema-sol {
-  opacity: 0.55;
-}
-
-.tema-alternador input:checked + .tema-trilho .tema-lua {
-  opacity: 1;
-  color: var(--marca);
 }
 
 .tema-alternador input:focus-visible + .tema-trilho {
@@ -964,8 +972,9 @@ html[data-tema="escuro"] .tema-trilho {
   background: var(--superficie);
 }
 
+/* No escuro, o fundo do selecionado também usa o tom verde suave do tema. */
 html[data-tema="escuro"] .tema-bolinha {
-  background: var(--superficie-2);
+  background: var(--baixo-bg);
 }
 
 body.popup {
@@ -1174,8 +1183,11 @@ body.popup {
 
 .estado-sincronizacao {
   display: inline-flex;
-  margin-top: 4px;
+  align-items: center;
+  gap: 5px;
+  margin-top: 0;
   padding: 1px 7px;
+  border: 1px solid var(--linha);
   border-radius: 999px;
   background: var(--superficie-2);
   color: var(--cinza);
@@ -1183,9 +1195,20 @@ body.popup {
   font-weight: 600;
 }
 
+/* "Atualizado" deixa de competir com os demais indicadores: o estado é
+   discreto e o verde fica só no ponto. */
 .estado-sincronizacao.ok {
-  background: var(--baixo-bg);
-  color: var(--marca-escuro);
+  background: var(--superficie-2);
+  border-color: var(--linha);
+  color: var(--tinta-suave);
+}
+
+.estado-sincronizacao.ok::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--marca);
 }
 
 .estado-sincronizacao.erro {
@@ -1232,7 +1255,12 @@ html[data-tema="escuro"] .resumo-popup {
 
 html[data-tema="escuro"] input,
 html[data-tema="escuro"] select {
-  background: var(--superficie-2);
+  background-color: var(--superficie-2);
+}
+
+/* No escuro a seta usa um tom mais claro, para continuar legível. */
+html[data-tema="escuro"] select {
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2398a29e' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 html[data-tema="escuro"] .botao {
@@ -1321,7 +1349,112 @@ html[data-tema="escuro"] .botao.marca:hover {
     width: 100%;
   }
 }
-/* O alternador de aparência fica alinhado à direita, sozinho na linha. */
-.linha-opcao .tema-alternador {
-  margin-left: auto;
+/* ------------------ 5.1 · Aparência e sincronização --------------------- */
+
+/* Aparência: título e controle na mesma linha, com o controle à direita. */
+.secao-titulo-compacta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 0;
+}
+
+/* Resumo de conexão e sincronização: rótulo e valor na mesma linha, com o
+   valor alinhado à direita e divisórias discretas entre os itens. */
+.resumo-status {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin-left: 0;
+  padding-top: 0;
+  border-top: 1px solid var(--linha);
+}
+
+.resumo-status > div {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-width: 0;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--linha);
+}
+
+.resumo-status > div:last-child {
+  border-bottom: 0;
+}
+
+.resumo-status dt {
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--cinza-claro);
+}
+
+.resumo-status dd {
+  margin-top: 0;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  text-align: right;
+  color: var(--tinta);
+}
+
+.valor-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.valor-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cinza-claro);
+}
+
+.valor-status.ok {
+  color: var(--tinta);
+}
+
+.valor-status.ok::before {
+  background: var(--marca);
+}
+
+.valor-status.erro {
+  color: var(--alto);
+}
+
+.valor-status.erro::before {
+  background: var(--alto);
+}
+
+.estado-local {
+  font-weight: 500;
+}
+
+.estado-local.pendente {
+  color: color-mix(in srgb, var(--medio) 76%, var(--tinta));
+}
+
+@media (max-width: 640px) {
+  .resumo-status > div {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+
+  .resumo-status dd {
+    text-align: left;
+  }
+}
+
+/* Indicativo discreto: a página é monitorada, mas o compositor não foi
+   localizado (mudança de interface da IA). Fica junto ao rodapé do popup. */
+.aviso-campo {
+  color: var(--medio);
 }

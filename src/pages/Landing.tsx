@@ -42,7 +42,7 @@ const REGRAS_DEMO: RegraEntrada[] = [
     nome: "Orçamento interno",
     area: "Financeiro",
     tipo: "palavra-chave",
-    padrao: "orçamento, budget",
+    padrao: "orçamento interno, orçamento confidencial, planejamento orçamentário",
     risco: "medio",
     ativo: true,
   },
@@ -50,7 +50,7 @@ const REGRAS_DEMO: RegraEntrada[] = [
     nome: "Cronograma de projeto",
     area: "Projetos e Estratégias",
     tipo: "palavra-chave",
-    padrao: "cronograma, roadmap, cronograma do projeto",
+    padrao: "cronograma do projeto, cronograma interno, roadmap, marcos do projeto",
     risco: "medio",
     ativo: true,
   },
@@ -58,7 +58,7 @@ const REGRAS_DEMO: RegraEntrada[] = [
     nome: "Documento confidencial",
     area: "Segurança da Informação",
     tipo: "palavra-chave",
-    padrao: "confidencial, uso interno, confidential",
+    padrao: "documento confidencial, uso interno, nda, confidential document",
     risco: "medio",
     ativo: true,
   },
@@ -66,7 +66,7 @@ const REGRAS_DEMO: RegraEntrada[] = [
     nome: "Dados de clientes",
     area: "Segurança da Informação",
     tipo: "palavra-chave",
-    padrao: "lista de clientes, base de clientes, customer list",
+    padrao: "lista de clientes, base de clientes, dados de clientes, exportação do crm",
     risco: "alto",
     ativo: true,
   },
@@ -396,7 +396,7 @@ export default function Landing() {
       <header className="sticky top-0 z-40 border-b border-border bg-background/90 backdrop-blur-md">
         <div className={`${CONTEUDO} flex items-center justify-between gap-6 py-4`}>
           <Link to="/" className="flex items-center gap-2.5" aria-label="Sentinela, página inicial">
-            <img src="/sentinela-logo.svg?v=5.0.1" alt="" aria-hidden="true" className="h-10 w-10 shrink-0 object-contain" />
+            <img src="/sentinela-logo.svg?v=5.0.0" alt="" aria-hidden="true" className="h-10 w-10 shrink-0 object-contain" />
             <span className="flex flex-col">
               <span className="font-serif text-2xl leading-none tracking-tight">Sentinela</span>
               <span className="rotulo mt-1 leading-none">governança de ia</span>
@@ -931,7 +931,7 @@ export default function Landing() {
           <div>
             <Link to="/" className="flex items-center gap-2">
               <img
-                src="/sentinela-logo.svg?v=5.0.1"
+                src="/sentinela-logo.svg?v=5.0.0"
                 alt=""
                 aria-hidden="true"
                 className="h-7 w-7 shrink-0 object-contain"
@@ -960,9 +960,6 @@ export default function Landing() {
               </a>
               <a href="#funciona" className="text-muted-foreground hover:text-foreground">
                 Como funciona
-              </a>
-              <a href="/sentinela-projeto.zip" download className="text-muted-foreground hover:text-foreground">
-                Baixar projeto
               </a>
               <a href="/sentinela-extensao.zip" download className="text-muted-foreground hover:text-foreground">
                 Baixar extensão
