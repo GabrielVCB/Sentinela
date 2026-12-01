@@ -329,7 +329,10 @@ async function autorizarPendentes() {
 }
 
 function estadoDaSincronizacao(estado) {
-  if (!estado) return { texto: "Indisponível", chave: "erro" };
+  // Regra única, compartilhada com o popup: nada começa em "Sincronizando…".
+  // Antes do primeiro salvamento a extensão está simplesmente não sincronizada;
+  // o andamento só aparece depois do clique em Salvar.
+  if (!estado) return { texto: "Não sincronizado", chave: "neutro" };
   const andamento = estado.sincronizacao;
   // Um worker interrompido pode deixar o registro em andamento. Depois de 45
   // segundos ele não representa mais uma operação viva.
@@ -343,16 +346,16 @@ function estadoDaSincronizacao(estado) {
   if (andamento && andamento.estado === "erro") {
     return { texto: "Falha na sincronização", chave: "erro" };
   }
-  if (estado.status && estado.status.mensagem && !estado.status.conectado) {
-    return { texto: "Falha na sincronização", chave: "erro" };
-  }
   // A identificação é obrigatória: só depois de salvar departamento e
   // colaborador a sincronização pode ser considerada concluída.
   if (!estado.identificado) {
-    return { texto: "Identificação pendente", chave: "atencao" };
+    return { texto: "Não sincronizado", chave: "neutro" };
   }
-  if (!estado.cache) {
-    return { texto: "Nunca sincronizado", chave: "neutro" };
+  if (!estado.cache || !estado.cache.atualizadoEm) {
+    return { texto: "Não sincronizado", chave: "neutro" };
+  }
+  if (estado.status && !estado.status.conectado) {
+    return { texto: "Falha na sincronização", chave: "erro" };
   }
   const idade = Date.now() - Number(estado.cache.atualizadoEm || 0);
   if (idade > 24 * 60 * 60 * 1000) {
@@ -393,6 +396,8 @@ function atualizarResumo(estado) {
     el.estadoSincronizacao.textContent = sincronizacao.texto;
     el.estadoSincronizacao.className = "estado-sincronizacao " + sincronizacao.chave;
   }
+  // Um pontinho de carregamento visual só existe enquanto há andamento: antes
+  // de salvar, o estado é "Não sincronizado", sem animação.
   if (el.versao) {
     el.versao.textContent = estado.versao || chrome.runtime.getManifest().version;
   }
@@ -840,6 +845,18 @@ document.addEventListener("DOMContentLoaded", function () {
       })();
     }
   });
+
+  // Enquanto um salvamento está em andamento, a tela confere o estado
+  // persistido. Se o service worker for interrompido, o indicador sai de
+  // "Sincronizando…" sozinho em vez de ficar preso.
+  window.setInterval(function () {
+    if (!el.estadoSincronizacao || el.estadoSincronizacao.textContent !== "Sincronizando…") {
+      return;
+    }
+    void (async function () {
+      atualizarResumo(await enviar({ tipo: "OBTER_ESTADO" }));
+    })();
+  }, 2000);
 
   void carregar();
 });

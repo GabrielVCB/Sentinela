@@ -41,6 +41,37 @@ function pintarStatus(conectado, texto, estado) {
   elementos.statusTexto.className = "badge " + classe;
 }
 
+function estadoDaSincronizacao(estadoAtual) {
+  // Mesma regra das Opções: o popup e a página de opções mostram exatamente o
+  // mesmo estado, no mesmo instante, inclusive antes do primeiro salvamento.
+  if (!estadoAtual) return { texto: "Não sincronizado", chave: "neutro" };
+  const andamento = estadoAtual.sincronizacao;
+  const emAndamento =
+    andamento &&
+    andamento.estado === "sincronizando" &&
+    (!andamento.iniciadoEm || Date.now() - Number(andamento.iniciadoEm) < 45000);
+  if (emAndamento) return { texto: "Sincronizando…", chave: "atencao" };
+  if (andamento && andamento.estado === "erro") {
+    return { texto: "Falha na sincronização", chave: "erro" };
+  }
+  if (!estadoAtual.identificado) return { texto: "Não sincronizado", chave: "neutro" };
+  if (!estadoAtual.cache || !estadoAtual.cache.atualizadoEm) {
+    return { texto: "Não sincronizado", chave: "neutro" };
+  }
+  if (estadoAtual.status && !estadoAtual.status.conectado) {
+    return { texto: "Falha na sincronização", chave: "erro" };
+  }
+  const idade = Date.now() - Number(estadoAtual.cache.atualizadoEm || 0);
+  if (idade > 24 * 60 * 60 * 1000) return { texto: "Dados desatualizados", chave: "atencao" };
+  return { texto: "Sincronizado", chave: "ok" };
+}
+
+function pintarSincronizacao(sincronizacao) {
+  const classes = { ok: "status-ok", erro: "status-erro", atencao: "status-observacao" };
+  elementos.statusTexto.textContent = sincronizacao.texto;
+  elementos.statusTexto.className = "badge " + (classes[sincronizacao.chave] || "status-neutro");
+}
+
 function pintarMonitoramento(valor) {
   const ativo = valor === true;
   const definido = valor === true || valor === false;
@@ -82,29 +113,8 @@ async function carregar() {
       (falhaSincronizacao ? " · falha na tentativa mais recente" : "")
     : "Nenhuma sincronização concluída.";
 
-  const sincronizando = Boolean(
-    estado.sincronizacao &&
-      estado.sincronizacao.estado === "sincronizando" &&
-      (!estado.sincronizacao.iniciadoEm ||
-        Date.now() - Number(estado.sincronizacao.iniciadoEm) < 45000),
-  );
-  if (sincronizando) {
-    pintarStatus(false, "Sincronizando…", "observacao");
-  } else if (!(configuracao.apiToken || "").trim()) {
-    pintarStatus(false, "Não configurado", "neutro");
-  } else if (!estado.identificado) {
-    // Só aparece como conectado depois de salvar a identificação obrigatória.
-    pintarStatus(false, "Identificação pendente", "observacao");
-  } else if (estado.status && estado.status.conectado) {
-    pintarStatus(true, "Conectado");
-  } else if (estado.status && estado.status.mensagem) {
-    pintarStatus(false, "Sem conexão", "erro");
-  } else {
-    pintarStatus(false, "Nunca sincronizado", "neutro");
-  }
-  if (sincronizando && elementos.resultadoTeste && !elementos.resultadoTeste.textContent) {
-    elementos.resultadoTeste.textContent = "Sincronizando configuração…";
-  }
+  const sincronizacao = estadoDaSincronizacao(estado);
+  pintarSincronizacao(sincronizacao);
   if (elementos.resultadoTeste && !elementos.resultadoTeste.textContent) {
     elementos.resultadoTeste.textContent = estado.status && estado.status.mensagem
       ? estado.status.mensagem
@@ -125,11 +135,6 @@ async function testarConexao() {
     (resposta.latenciaMs || 0) / 1000,
   );
   if (resposta.ok) {
-    if (resposta.identificado) {
-      pintarStatus(true, "Conectado");
-    } else {
-      pintarStatus(false, "Identificação pendente", "observacao");
-    }
     const detalhe = resposta.mensagem ? " · " + resposta.mensagem : "";
     elementos.resultadoTeste.textContent =
       "Conexão validada · " +
@@ -138,10 +143,13 @@ async function testarConexao() {
       detalhe +
       (resposta.identificado ? "" : " · conclua a identificação em Opções");
     elementos.resultadoTeste.className = "resultado-popup ok";
+    // Testar não é sincronizar: o selo continua "Não sincronizado" até o
+    // clique em Salvar, exatamente como nas Opções.
+    await carregar();
   } else {
-    pintarStatus(false, "Falha na conexão", "erro");
     elementos.resultadoTeste.textContent = resposta.mensagem || resposta.erro || "Servidor indisponível.";
     elementos.resultadoTeste.className = "resultado-popup erro";
+    await carregar();
   }
 }
 
@@ -192,8 +200,20 @@ document.addEventListener("DOMContentLoaded", function () {
   // abrir: reconsulta sem exigir que o usuário feche e abra de novo.
   void carregarCampoDaPagina();
   const timerCampo = setInterval(carregarCampoDaPagina, 3000);
+  // Enquanto o salvamento está em andamento, o popup acompanha o estado
+  // persistido. Se o worker for interrompido, o selo deixa "Sincronizando…"
+  // sozinho em vez de ficar animado para sempre.
+  const timerSincronizacao = setInterval(function () {
+    if (
+      elementos.statusTexto &&
+      elementos.statusTexto.textContent === "Sincronizando…"
+    ) {
+      void carregar();
+    }
+  }, 2000);
   window.addEventListener("unload", function () {
     clearInterval(timerCampo);
+    clearInterval(timerSincronizacao);
   });
   elementos.opcoes.addEventListener("click", function () {
     chrome.runtime.openOptionsPage();

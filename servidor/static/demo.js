@@ -59,12 +59,27 @@
   var fetchOriginal = window.fetch.bind(window);
   window.fetch = function (recurso, opcoes) {
     var url = typeof recurso === "string" ? recurso : (recurso && recurso.url) || "";
-    if (url.indexOf(BASE + "/api/") === 0) {
+    var alvo = url;
+    // Endereço absoluto da mesma origem volta a ser um caminho, para a regra
+    // abaixo valer também quando o painel monta a URL completa.
+    if (alvo.indexOf(window.location.origin) === 0) {
+      alvo = alvo.slice(window.location.origin.length);
+    }
+    // Qualquer chamada à API real feita a partir da demonstração é desviada
+    // para a API fictícia. Não é só uma proteção extra: um painel.js antigo em
+    // cache poderia pedir /api/... direto e transformar a demonstração em um
+    // espelho do painel real (com sessão e dados verdadeiros).
+    if (alvo.indexOf("/api/") === 0) {
+      alvo = BASE + alvo;
+    }
+    if (alvo.indexOf(BASE + "/api/") === 0) {
       var configuracao = Object.assign({}, opcoes || {});
       var cabecalhos = new Headers(configuracao.headers || {});
       cabecalhos.set("X-Demo-Sessao", TOKEN);
       configuracao.headers = cabecalhos;
-      return fetchOriginal(recurso, configuracao);
+      // A página da demonstração nunca é servida do cache do navegador.
+      configuracao.cache = "no-store";
+      return fetchOriginal(alvo, configuracao);
     }
     return fetchOriginal(recurso, opcoes);
   };
@@ -121,7 +136,9 @@
         } catch (erro) {
           /* armazenamento indisponível: a página recarrega do mesmo jeito */
         }
-        window.location.replace("/demo");
+        // Uma recarga limpa mantém a visita e evita qualquer resposta antiga
+        // em cache na página.
+        window.location.replace("/demo/?restaurada=1");
       })
       .catch(function (erro) {
         botao.disabled = false;

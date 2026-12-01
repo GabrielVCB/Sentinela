@@ -489,15 +489,31 @@ async function registrarStatus(conectado, mensagem) {
  */
 async function registrarSincronizacao(estado, mensagem) {
   // O estado guarda se a identificação estava completa naquele instante. Sem
-  // ela, a tela mostra "Identificação pendente" em vez de "Sincronizado".
+  // ela, a tela mostra "Não sincronizado" em vez de "Sincronizado".
   const configuracao = await obterConfiguracao();
+  const identificado = identificacaoCompleta(configuracao);
+  const novoEstado = estado === "sincronizando" || estado === "erro" ? estado : "ok";
+  const texto = mensagem || "";
+  const atual = await lerArmazenado(CHAVES.sincronizacao, null);
+  // Regravar o mesmo estado a cada consulta acordava as duas telas sem que
+  // nada tivesse mudado: era isso que fazia o indicador piscar sem parar.
+  // Só o andamento é reafirmado (para renovar o prazo de 45 s).
+  if (
+    novoEstado !== "sincronizando" &&
+    atual &&
+    atual.estado === novoEstado &&
+    atual.identificado === identificado &&
+    atual.mensagem === texto
+  ) {
+    return;
+  }
   const dados = {
-    estado: estado === "sincronizando" || estado === "erro" ? estado : "ok",
-    identificado: identificacaoCompleta(configuracao),
-    mensagem: mensagem || "",
+    estado: novoEstado,
+    identificado: identificado,
+    mensagem: texto,
     atualizadoEm: Date.now(),
   };
-  if (estado === "sincronizando") dados.iniciadoEm = Date.now();
+  if (novoEstado === "sincronizando") dados.iniciadoEm = Date.now();
   await salvarArmazenado(CHAVES.sincronizacao, dados);
 }
 
@@ -749,14 +765,14 @@ async function registrarPeriodicamente(configuracao) {
  */
 let sincronizacaoEmCurso = null;
 
-function sincronizarConfig(forcar, verificarRemoto) {
+function sincronizarConfig(forcar, verificarRemoto, anunciar) {
   if (sincronizacaoEmCurso) {
     if (!forcar) return sincronizacaoEmCurso;
     return sincronizacaoEmCurso
       .catch(function () { return null; })
-      .then(function () { return sincronizarConfig(true, verificarRemoto); });
+      .then(function () { return sincronizarConfig(true, verificarRemoto, anunciar); });
   }
-  sincronizacaoEmCurso = sincronizarConfigInterno(forcar, verificarRemoto).finally(
+  sincronizacaoEmCurso = sincronizarConfigInterno(forcar, verificarRemoto, anunciar).finally(
     function () {
       sincronizacaoEmCurso = null;
     },
@@ -768,14 +784,17 @@ function sincronizarConfig(forcar, verificarRemoto) {
  * Atualiza o cache de regras. Com `verificarRemoto`, consulta primeiro só a
  * versão da configuração; se nada mudou, nem abre a matriz completa.
  */
-async function sincronizarConfigInterno(forcar, verificarRemoto) {
+async function sincronizarConfigInterno(forcar, verificarRemoto, anunciar) {
   const cache = await lerArmazenado(CHAVES.cache, null);
 
   if (!forcar && !verificarRemoto && cache && Date.now() - cache.atualizadoEm < INTERVALO_SYNC) {
     return cache;
   }
 
-  await registrarSincronizacao("sincronizando", "Atualizando configuração…");
+  // Só o clique em Salvar anuncia "Sincronizando…". As consultas automáticas
+  // (popup, abas monitoradas, alarme) atualizam em silêncio, para o indicador
+  // não começar a girar sozinho logo que a tela abre.
+  if (anunciar) await registrarSincronizacao("sincronizando", "Salvando configuração…");
   try {
     const configuracao = await obterConfiguracao();
     if (!configuracao.serverUrl) {
@@ -1039,8 +1058,9 @@ chrome.runtime.onMessage.addListener(function (mensagem, remetente, responder) {
   (async function () {
     try {
       if (mensagem.tipo === "OBTER_CONFIG") {
-        // A página aberta também participa da atualização transparente.
-        const cache = await sincronizarConfig(false, true);
+        // A página aberta também participa da atualização transparente, mas
+        // sem anunciar andamento: abrir o popup não inicia uma sincronização.
+        const cache = await sincronizarConfig(false, true, false);
         responder({ ok: true, cache: cache });
         return;
       }
@@ -1074,14 +1094,26 @@ chrome.runtime.onMessage.addListener(function (mensagem, remetente, responder) {
         // Usado apenas pelo clique em Salvar das Opções; não há mais botão
         // manual de sincronização na interface.
         await registrarSincronizacao("sincronizando", "Salvando configuração…");
-        const cache = await sincronizarConfig(true, false);
-        const status = await lerArmazenado(CHAVES.status, null);
-        const conectado = Boolean(status && status.conectado);
-        await registrarSincronizacao(
-          conectado ? "ok" : "erro",
-          conectado ? "Configuração sincronizada." : (status && status.mensagem) || "",
-        );
-        responder({ ok: conectado, cache: cache, status: status });
+        let cache = null;
+        try {
+          cache = await sincronizarConfig(true, false, true);
+        } finally {
+          // Qualquer saída (sucesso, erro ou exceção) fecha o andamento: a tela
+          // nunca fica em "Sincronizando…" depois do clique em Salvar.
+          const status = await lerArmazenado(CHAVES.status, null);
+          const conectado = Boolean(status && status.conectado);
+          const configuracao = await obterConfiguracao();
+          const identificado = identificacaoCompleta(configuracao);
+          await registrarSincronizacao(
+            conectado ? "ok" : "erro",
+            conectado
+              ? identificado
+                ? "Configuração sincronizada."
+                : "Conexão estabelecida. Identificação pendente."
+              : (status && status.mensagem) || "Falha de conexão.",
+          );
+          responder({ ok: conectado, cache: cache, status: status });
+        }
         return;
       }
 
@@ -1097,7 +1129,6 @@ chrome.runtime.onMessage.addListener(function (mensagem, remetente, responder) {
 
       if (mensagem.tipo === "TESTAR_CONEXAO") {
         try {
-          await registrarSincronizacao("sincronizando", "Testando conexão…");
           const inicio = Date.now();
           const configuracao = await obterConfiguracao();
           const base = normalizarUrl(configuracao.serverUrl);
@@ -1242,6 +1273,13 @@ chrome.runtime.onInstalled.addListener(async function () {
   await obterDispositivoId();
   // Remove o "…"/"!" que versões anteriores deixavam sobre o ícone.
   limparDistintivo();
+  // Uma atualização começa sem andamento herdado: se a versão anterior ficou
+  // com "sincronizando" gravado, a tela abriria girando sem motivo. O estado
+  // volta a ser definido no primeiro clique em Salvar.
+  const sincronizacaoAntiga = await lerArmazenado(CHAVES.sincronizacao, null);
+  if (sincronizacaoAntiga && sincronizacaoAntiga.estado === "sincronizando") {
+    await chrome.storage.local.remove(CHAVES.sincronizacao);
+  }
   await garantirAlarmeSync();
   await processarFila();
 
@@ -1271,6 +1309,7 @@ chrome.alarms.onAlarm.addListener(function (alarme) {
 
 chrome.storage.onChanged.addListener(function (mudancas, area) {
   if (area !== "local" || !mudancas[CHAVES.configuracao]) return;
+  // O salvamento em si já chama SINCRONIZAR_AGORA; sincronizar aqui também
+  // duplicava a chamada e podia gravar "ok" antes do andamento começar.
   void garantirAlarmeSync();
-  void sincronizarConfig(true);
 });

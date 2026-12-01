@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Sentinela · Governança de IA",
   "short_name": "Sentinela",
-  "version": "5.0.1",
+  "version": "5.0.2",
   "description": "O Sentinela ajuda a identificar possíveis dados sensíveis durante o uso de ferramentas de inteligência artificial.",
   "homepage_url": "https://github.com/GabrielVCB/sentinela",
   "permissions": [
