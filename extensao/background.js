@@ -389,6 +389,7 @@ async function processarFila() {
     }
     const configuracao = await obterConfiguracao();
     if (!(configuracao.apiToken || "").trim()) return;
+    if (!identificacaoCompleta(configuracao)) return;
     const cache = await lerArmazenado(CHAVES.cache, null);
     if (cache && cache.monitoramentoAtivo === false) return;
 
@@ -428,7 +429,35 @@ async function obterConfiguracao() {
   if (!String(configuracao.serverUrl || "").trim()) {
     configuracao.serverUrl = SERVIDOR_PADRAO;
   }
+  // Instalações anteriores guardavam departamento e colaborador sem vincular o
+  // código. A identificação existente continua válida e passa a ser marcada,
+  // para ninguém precisar preencher tudo de novo depois da atualização.
+  if (
+    !String(configuracao.codigoIdentificado || "").trim() &&
+    String(configuracao.departamento || "").trim() &&
+    String(configuracao.colaborador || "").trim() &&
+    String(configuracao.apiToken || "").trim()
+  ) {
+    configuracao.codigoIdentificado = String(configuracao.apiToken).trim();
+    await salvarArmazenado(CHAVES.configuracao, configuracao);
+  }
   return configuracao;
+}
+
+/**
+ * Identificação obrigatória.
+ *
+ * Só vale o que foi confirmado no botão "Salvar conexão e identificação": o
+ * código precisa estar vinculado a um departamento e a um colaborador. Testar
+ * a conexão, sozinho, não identifica ninguém — e sem identificação a extensão
+ * não registra alertas nem aparece no painel.
+ */
+function identificacaoCompleta(configuracao) {
+  const token = String((configuracao && configuracao.apiToken) || "").trim();
+  if (!token) return false;
+  if (!String((configuracao && configuracao.departamento) || "").trim()) return false;
+  if (!String((configuracao && configuracao.colaborador) || "").trim()) return false;
+  return String((configuracao && configuracao.codigoIdentificado) || "").trim() === token;
 }
 
 function normalizarUrl(url) {
@@ -459,26 +488,27 @@ async function registrarStatus(conectado, mensagem) {
  * de deixar cada tela com um estado próprio que pode ficar preso.
  */
 async function registrarSincronizacao(estado, mensagem) {
+  // O estado guarda se a identificação estava completa naquele instante. Sem
+  // ela, a tela mostra "Identificação pendente" em vez de "Sincronizado".
+  const configuracao = await obterConfiguracao();
   const dados = {
     estado: estado === "sincronizando" || estado === "erro" ? estado : "ok",
+    identificado: identificacaoCompleta(configuracao),
     mensagem: mensagem || "",
     atualizadoEm: Date.now(),
   };
   if (estado === "sincronizando") dados.iniciadoEm = Date.now();
   await salvarArmazenado(CHAVES.sincronizacao, dados);
+}
+
+/** O ícone da extensão não exibe mais distintivo de sincronização. */
+function limparDistintivo() {
   try {
     if (chrome.action && chrome.action.setBadgeText) {
-      chrome.action.setBadgeText({
-        text: estado === "sincronizando" ? "…" : estado === "erro" ? "!" : "",
-      });
-      if (chrome.action.setBadgeBackgroundColor) {
-        chrome.action.setBadgeBackgroundColor({
-          color: estado === "erro" ? "#B3261E" : "#01986D",
-        });
-      }
+      chrome.action.setBadgeText({ text: "" });
     }
   } catch (erro) {
-    /* navegador sem badge: o estado nas Opções continua funcionando */
+    /* navegador sem distintivo */
   }
 }
 
@@ -674,6 +704,9 @@ function departamentosDaConfiguracao(config) {
 }
 
 async function registrarDispositivo(configuracao) {
+  // O painel lista apenas navegadores identificados. Testar a conexão já não
+  // basta para aparecer lá.
+  if (!identificacaoCompleta(configuracao)) return { ok: false, ignorado: true };
   const id = await obterDispositivoId();
   return requisitar(
     "/api/dispositivos/registrar",
@@ -697,6 +730,7 @@ async function registrarDispositivo(configuracao) {
  * é renovado a cada dez minutos e logo depois de uma mudança de configuração.
  */
 async function registrarPeriodicamente(configuracao) {
+  if (!identificacaoCompleta(configuracao)) return;
   const ultimo = Number(await lerArmazenado(CHAVES.registroDispositivo, 0)) || 0;
   if (ultimo && Date.now() - ultimo < 10 * 60 * 1000) return;
   try {
@@ -760,6 +794,15 @@ async function sincronizarConfigInterno(forcar, verificarRemoto) {
         String(versao.versao_config || "") === String(cache.versaoConfig || "")
       ) {
         await registrarPeriodicamente(configuracao);
+        // Nada mudou: o ciclo terminou aqui. Sem esta marca, a tela ficava em
+        // "Sincronizando…" para sempre, porque cada consulta reabria o estado
+        // em andamento antes de sair por este mesmo caminho.
+        await registrarSincronizacao(
+          "ok",
+          identificacaoCompleta(configuracao)
+            ? "Configuração sincronizada."
+            : "Identificação pendente.",
+        );
         return cache;
       }
     }
@@ -789,13 +832,24 @@ async function sincronizarConfigInterno(forcar, verificarRemoto) {
     // ficado abertos; o content script lê a política e não exibe nada nelas.
     await injetarNasAbasAbertas(novoCache.sites);
     await notificarAbasAtualizadas(novoCache);
-    await registrarStatus(true, "Configuração sincronizada.");
-
     // O registro é feito depois de a configuração ser aceita. Se o painel
     // desconectou este navegador, a chamada de /api/config já retorna 403.
-    await registrarDispositivo(configuracao);
-    await salvarArmazenado(CHAVES.registroDispositivo, Date.now());
-    await registrarSincronizacao("ok", "Configuração sincronizada.");
+    // A identificação é obrigatória: sem ela o navegador não entra no painel.
+    const identificado = identificacaoCompleta(configuracao);
+    await registrarStatus(
+      true,
+      identificado
+        ? "Configuração sincronizada."
+        : "Conexão estabelecida. Identificação pendente.",
+    );
+    if (identificado) {
+      await registrarDispositivo(configuracao);
+      await salvarArmazenado(CHAVES.registroDispositivo, Date.now());
+    }
+    await registrarSincronizacao(
+      "ok",
+      identificado ? "Configuração sincronizada." : "Identificação pendente.",
+    );
     return novoCache;
   } catch (erro) {
     const mensagem = erro instanceof Error ? erro.message : "Falha de conexão.";
@@ -859,7 +913,7 @@ function sanearAlerta(alerta) {
 }
 
 function erroDefinitivo(mensagem) {
-  return /Código de conexão|Departamento não|Colaborador não|desconectado|HTTP 400|HTTP 401|HTTP 403/.test(
+  return /Código de conexão|Identificação|Departamento não|Colaborador não|desconectado|HTTP 400|HTTP 401|HTTP 403/.test(
     String(mensagem || ""),
   );
 }
@@ -899,6 +953,16 @@ async function enviarAlerta(alerta) {
   if (!(configuracao.colaborador || "").trim()) {
     return recusar(
       "Colaborador não configurado. Abra Opções e informe o identificador do colaborador.",
+    );
+  }
+  // A identificação só vale depois de confirmada em "Salvar conexão e
+  // identificação". Testar a conexão não habilita o envio de alertas.
+  if (
+    String(configuracao.codigoIdentificado || "").trim() !==
+    String(configuracao.apiToken || "").trim()
+  ) {
+    return recusar(
+      "Identificação pendente. Abra Opções, escolha o departamento, informe o colaborador e clique em Salvar conexão e identificação.",
     );
   }
 
@@ -1056,12 +1120,24 @@ chrome.runtime.onMessage.addListener(function (mensagem, remetente, responder) {
           // confere o código de conexão.
           await requisitar("/api/ping", { method: "GET" });
           const resposta = await requisitar("/api/config", { method: "GET" });
-          await registrarDispositivo(configuracao);
+          // Testar a conexão não registra o navegador no painel nem conclui a
+          // identificação: isso só acontece ao salvar com departamento e
+          // colaborador escolhidos.
+          const identificado = identificacaoCompleta(configuracao);
           const totalRegras = resposta && Array.isArray(resposta.regras) ? resposta.regras.length : 0;
-          await registrarStatus(true, "Conexão estabelecida.");
-          await registrarSincronizacao("ok", "Conexão estabelecida.");
+          await registrarStatus(
+            true,
+            identificado
+              ? "Conexão estabelecida."
+              : "Conexão estabelecida. Identificação pendente.",
+          );
+          await registrarSincronizacao(
+            "ok",
+            identificado ? "Conexão estabelecida." : "Identificação pendente.",
+          );
           responder({
             ok: true,
+            identificado: identificado,
             mensagem: `${totalRegras} ${totalRegras === 1 ? "regra" : "regras"}`,
             totalRegras: totalRegras,
             latenciaMs: Date.now() - inicio,
@@ -1080,7 +1156,10 @@ chrome.runtime.onMessage.addListener(function (mensagem, remetente, responder) {
         const tabId = remetente && remetente.tab ? remetente.tab.id : null;
         if (tabId !== null && tabId !== undefined) {
           await gravarEstadoCampo(tabId, {
-            encontrado: Boolean(mensagem.encontrado),
+            // true = campo encontrado; false = IA monitorada sem campo;
+            // null = IA fora da política (o popup não mostra aviso).
+            encontrado:
+              mensagem.encontrado === true ? true : mensagem.encontrado === false ? false : null,
             site: String(mensagem.site || ""),
             em: Date.now(),
           });
@@ -1116,6 +1195,7 @@ chrome.runtime.onMessage.addListener(function (mensagem, remetente, responder) {
         responder({
           ok: true,
           configuracao: { ...configuracao, ...politica },
+          identificado: identificacaoCompleta(configuracao),
           status: status,
           sincronizacao: sincronizacao,
           ultimoAlerta: ultimoAlerta,
@@ -1160,6 +1240,8 @@ chrome.runtime.onInstalled.addListener(async function () {
   // só é removida quando o servidor confirma o registro.
   await chrome.storage.local.remove(CHAVES.filaAntiga);
   await obterDispositivoId();
+  // Remove o "…"/"!" que versões anteriores deixavam sobre o ícone.
+  limparDistintivo();
   await garantirAlarmeSync();
   await processarFila();
 
@@ -1175,6 +1257,7 @@ chrome.runtime.onInstalled.addListener(async function () {
 });
 
 chrome.runtime.onStartup.addListener(function () {
+  limparDistintivo();
   void garantirAlarmeSync();
   // Registra os domínios já configurados antes de o usuário abrir uma nova IA.
   void sincronizarConfig(false, true);

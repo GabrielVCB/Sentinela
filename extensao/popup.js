@@ -92,10 +92,11 @@ async function carregar() {
     pintarStatus(false, "Sincronizando…", "observacao");
   } else if (!(configuracao.apiToken || "").trim()) {
     pintarStatus(false, "Não configurado", "neutro");
+  } else if (!estado.identificado) {
+    // Só aparece como conectado depois de salvar a identificação obrigatória.
+    pintarStatus(false, "Identificação pendente", "observacao");
   } else if (estado.status && estado.status.conectado) {
     pintarStatus(true, "Conectado");
-  } else if (!(configuracao.departamento || "").trim() || !(configuracao.colaborador || "").trim()) {
-    pintarStatus(false, "Configuração incompleta", "neutro");
   } else if (estado.status && estado.status.mensagem) {
     pintarStatus(false, "Sem conexão", "erro");
   } else {
@@ -124,9 +125,18 @@ async function testarConexao() {
     (resposta.latenciaMs || 0) / 1000,
   );
   if (resposta.ok) {
-    pintarStatus(true, "Conectado");
+    if (resposta.identificado) {
+      pintarStatus(true, "Conectado");
+    } else {
+      pintarStatus(false, "Identificação pendente", "observacao");
+    }
     const detalhe = resposta.mensagem ? " · " + resposta.mensagem : "";
-    elementos.resultadoTeste.textContent = "Conexão validada · " + segundos + " s" + detalhe;
+    elementos.resultadoTeste.textContent =
+      "Conexão validada · " +
+      segundos +
+      " s" +
+      detalhe +
+      (resposta.identificado ? "" : " · conclua a identificação em Opções");
     elementos.resultadoTeste.className = "resultado-popup ok";
   } else {
     pintarStatus(false, "Falha na conexão", "erro");
@@ -155,9 +165,10 @@ async function carregarCampoDaPagina() {
     }
     const resposta = await enviar({ tipo: "OBTER_ESTADO_CAMPO", tabId: aba.id });
     const campo = resposta && resposta.ok ? resposta.campo : null;
-    // Sem estado registrado: a página não está configurada para monitoramento
-    // (ou o content script ainda não terminou a primeira varredura).
-    aviso.hidden = !campo || Boolean(campo.encontrado);
+    // O aviso só aparece quando a IA está monitorada e o compositor realmente
+    // não foi localizado. Sem estado (null) a página pode estar fora da
+    // política ou o content script ainda estar varrendo: não avisa.
+    aviso.hidden = !campo || campo.encontrado !== false;
   } catch (erro) {
     aviso.hidden = true;
   }

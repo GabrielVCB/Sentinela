@@ -88,11 +88,15 @@
       campos: [
         "rich-textarea [contenteditable]:not([contenteditable='false'])",
         "rich-textarea .ql-editor",
+        "rich-textarea textarea",
         "div.ql-editor[contenteditable]",
         "[contenteditable='plaintext-only'][role='textbox']",
+        "[contenteditable='plaintext-only'][data-placeholder]",
         "[contenteditable='plaintext-only']",
         'div[contenteditable="true"][role="textbox"]',
+        'div[contenteditable="true"][aria-label*="prompt" i]',
         'div[contenteditable="true"][aria-label]',
+        "[contenteditable][data-placeholder]",
         'div[contenteditable="true"]',
         'textarea[aria-label*="prompt" i]',
         'textarea[placeholder*="Gemini" i]',
@@ -888,6 +892,10 @@
     if (elemento.tagName === "TEXTAREA" || elemento.tagName === "INPUT") {
       return !elemento.readOnly && !elemento.disabled;
     }
+    // `contenteditable="plaintext-only"` (o compositor do Gemini usa esse
+    // modo) não expõe isContentEditable em todas as versões do navegador.
+    var atributo = elemento.getAttribute("contenteditable");
+    if (atributo !== null && atributo !== "false") return true;
     return elemento.isContentEditable === true;
   }
 
@@ -903,7 +911,41 @@
   }
 
   var ROTULO_DE_PROMPT =
-    /prompt|mensagem|message|pergunt|ask|digite|escreva|type your|reply|responda|enviar|chat/i;
+    /prompt|mensagem|message|pergunt|ask|digite|escreva|type your|reply|responda|enviar|chat|gemini/i;
+
+  /**
+   * Contêineres que identificam a área de composição mesmo quando o botão de
+   * envio está desabilitado (prompt vazio) ou o rótulo fica no pai. O Gemini
+   * monta o editor dentro de <rich-textarea>; outros chats usam "composer"
+   * ou "input-area".
+   */
+  var REGIOES_DE_COMPOSITOR = [
+    "rich-textarea",
+    "[class*='composer' i]",
+    "[class*='input-area' i]",
+    "[class*='inputarea' i]",
+    "[class*='input-container' i]",
+    "[class*='text-input' i]",
+    "[data-testid*='composer' i]",
+    "[data-test-id*='composer' i]",
+  ];
+
+  function emCompositor(elemento) {
+    var no = elemento;
+    var passos = 0;
+    while (no && no.nodeType === 1 && passos < 8) {
+      for (var i = 0; i < REGIOES_DE_COMPOSITOR.length; i++) {
+        try {
+          if (no.matches(REGIOES_DE_COMPOSITOR[i])) return true;
+        } catch (erro) {
+          /* seletor sem suporte: segue para o próximo */
+        }
+      }
+      no = paiNoDom(no);
+      passos++;
+    }
+    return false;
+  }
 
   function rotuloDoCampo(elemento) {
     return [
@@ -914,6 +956,22 @@
     ]
       .filter(Boolean)
       .join(" ");
+  }
+
+  /**
+   * O botão de envio continua sendo o sinal mesmo quando está desabilitado: no
+   * Gemini (e em outros chats) ele fica desativado enquanto o prompt está
+   * vazio, e era isso que fazia a caixa de entrada deixar de ser reconhecida.
+   */
+  function botaoDeEnvioVisivel(botao) {
+    if (!botao) return false;
+    var retangulo = botao.getBoundingClientRect();
+    if (retangulo.width < 8 || retangulo.height < 8) return false;
+    var estilo = window.getComputedStyle(botao);
+    if (estilo.display === "none" || estilo.visibility === "hidden") return false;
+    if (Number(estilo.opacity) === 0) return false;
+    if (botao.getAttribute("aria-hidden") === "true") return false;
+    return true;
   }
 
   /** O compositor do chat fica ao lado do botão que envia a mensagem. */
@@ -932,7 +990,7 @@
         botoes = [];
       }
       for (var i = 0; i < botoes.length; i++) {
-        if (elementoVisivel(botoes[i])) return true;
+        if (botaoDeEnvioVisivel(botoes[i])) return true;
       }
       no = paiNoDom(no);
       passos++;
@@ -949,8 +1007,18 @@
   function parecePrompt(elemento) {
     if (!elemento) return false;
     if (emRegiaoDeDocumento(elemento)) return false;
+    // Campos de busca do menu lateral não são o prompt do chat.
+    if (elemento.closest("nav, aside, header, [role='navigation'], [role='search']")) return false;
     if (elemento.closest("form")) return true;
     if (ROTULO_DE_PROMPT.test(rotuloDoCampo(elemento))) return true;
+    if (emCompositor(elemento)) {
+      // Confirma que é uma caixa larga na área visível da conversa, para não
+      // confundir um campo pequeno de outra parte da página com o compositor.
+      var medidas = elemento.getBoundingClientRect();
+      if (medidas.width >= 180 && medidas.top > 0 && medidas.top < window.innerHeight) {
+        return true;
+      }
+    }
     return temBotaoDeEnvioPerto(elemento);
   }
 
@@ -1089,13 +1157,16 @@
   function informarEstadoCampo(encontrado) {
     var site = estado.site;
     if (!site) return;
-    var chave = String(site.id || site.nome || "") + "|" + (encontrado ? "ok" : "sem-campo");
+    // `null` significa "esta IA não está sendo monitorada agora": o popup não
+    // pode continuar exibindo um aviso antigo de campo não encontrado.
+    var situacao = encontrado === true ? "ok" : encontrado === false ? "sem-campo" : "inativo";
+    var chave = String(site.id || site.nome || "") + "|" + situacao;
     if (chave === ultimoEstadoCampo) return;
     ultimoEstadoCampo = chave;
     try {
       chrome.runtime.sendMessage({
         tipo: "ESTADO_CAMPO",
-        encontrado: Boolean(encontrado),
+        encontrado: encontrado === true ? true : encontrado === false ? false : null,
         site: site.nome || "",
       });
     } catch (erro) {
@@ -1104,7 +1175,14 @@
   }
 
   function localizarCampo() {
-    if (!estado.site || !monitoramentoAtivo()) return;
+    if (!estado.site || !monitoramentoAtivo()) {
+      // IA desativada pela política do painel: limpa a última leitura para o
+      // popup não exibir "campo não identificado" em uma página sem aviso.
+      estado.campo = null;
+      informarEstadoCampo(null);
+      esconderInterface();
+      return;
+    }
 
     // Nova conversa (SPA muda a URL sem recarregar): o texto e os anexos da
     // conversa anterior não valem mais. A troca de nó do compositor, sozinha,
@@ -1152,7 +1230,32 @@
         var validos = genericos.filter(function (elemento) {
           return elementoVisivel(elemento) && campoValido(elemento);
         });
-        if (validos.length === 1) escolhido = validos[0];
+        if (validos.length === 1) {
+          escolhido = validos[0];
+        } else if (validos.length > 1) {
+          // Gemini às vezes deixa mais de uma área editável (por exemplo um
+          // rascunho oculto em um menu). Fica com a que está na faixa inferior
+          // da janela, onde fica o compositor da conversa.
+          var naParteDeBaixo = validos.filter(function (elemento) {
+            var retangulo = elemento.getBoundingClientRect();
+            return retangulo.top > window.innerHeight * 0.4;
+          });
+          if (naParteDeBaixo.length === 1) {
+            escolhido = naParteDeBaixo[0];
+          } else if (!escolhido && validos.length) {
+            // Último recurso: o compositor é a área editável mais abaixo na
+            // janela. Só entra quem está na metade inferior da tela.
+            var maisAbaixo = null;
+            validos.forEach(function (elemento) {
+              var retangulo = elemento.getBoundingClientRect();
+              if (retangulo.top <= window.innerHeight * 0.5) return;
+              if (!maisAbaixo || retangulo.top > maisAbaixo.top) {
+                maisAbaixo = { elemento: elemento, top: retangulo.top };
+              }
+            });
+            if (maisAbaixo) escolhido = maisAbaixo.elemento;
+          }
+        }
       }
     }
     if (!escolhido) escolhido = campoAtivo();

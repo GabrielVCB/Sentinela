@@ -144,6 +144,18 @@ def tratar_erro(erro):
     return jsonify({"erro": str(erro)}), 400
 
 
+@DEMO_BP.after_request
+def sem_cache(resposta):
+    """A demonstração nunca vem de cache.
+
+    Sem isso, uma página ou resposta antiga guardada pelo navegador poderia ser
+    exibida no lugar do ambiente fictício. O conteúdo também varia por visita.
+    """
+    resposta.headers["Cache-Control"] = "no-store, max-age=0"
+    resposta.headers["Vary"] = "X-Demo-Sessao, Cookie"
+    return resposta
+
+
 @DEMO_BP.before_request
 def preparar_estado():
     try:

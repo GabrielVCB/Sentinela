@@ -340,13 +340,19 @@ function estadoDaSincronizacao(estado) {
   if (emAndamento) {
     return { texto: "Sincronizando…", chave: "atencao" };
   }
-  if (!estado.cache) {
-    return andamento && andamento.estado === "erro"
-      ? { texto: "Falha na sincronização", chave: "erro" }
-      : { texto: "Nunca sincronizado", chave: "neutro" };
+  if (andamento && andamento.estado === "erro") {
+    return { texto: "Falha na sincronização", chave: "erro" };
   }
   if (estado.status && estado.status.mensagem && !estado.status.conectado) {
     return { texto: "Falha na sincronização", chave: "erro" };
+  }
+  // A identificação é obrigatória: só depois de salvar departamento e
+  // colaborador a sincronização pode ser considerada concluída.
+  if (!estado.identificado) {
+    return { texto: "Identificação pendente", chave: "atencao" };
+  }
+  if (!estado.cache) {
+    return { texto: "Nunca sincronizado", chave: "neutro" };
   }
   const idade = Date.now() - Number(estado.cache.atualizadoEm || 0);
   if (idade > 24 * 60 * 60 * 1000) {
@@ -739,7 +745,6 @@ document.addEventListener("DOMContentLoaded", function () {
   el.estadoSincronizacao = document.getElementById("estado-sincronizacao");
   el.politica = document.getElementById("politica-monitoramento");
   el.statusConexao = document.getElementById("status-conexao");
-  el.copiar = document.getElementById("copiar-codigo");
   el.sitesStatus = document.getElementById("sites-status");
   el.permissaoSites = document.getElementById("permissao-sites");
   el.resultadoConexao = document.getElementById("resultado-conexao");
@@ -789,18 +794,6 @@ document.addEventListener("DOMContentLoaded", function () {
   });
 
   el.testar.addEventListener("click", testar);
-  el.copiar.addEventListener("click", async function () {
-    try {
-      await navigator.clipboard.writeText(el.token.value.trim());
-      el.copiar.textContent = "Copiado";
-    } catch (erro) {
-      el.token.select();
-      el.copiar.textContent = "Selecione e copie";
-    }
-    setTimeout(function () {
-      el.copiar.textContent = "Copiar";
-    }, 1600);
-  });
   el.salvar.addEventListener("click", function () {
     void salvar(false);
   });

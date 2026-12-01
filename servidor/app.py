@@ -65,7 +65,7 @@ from demo.api import DEMO_BP
 VERSAO = "5.0.0"
 # Este sufixo invalida o cache dos arquivos estáticos quando a interface muda
 # sem alterar a versão exibida do produto.
-VERSAO_ASSETS = "5.0.2"
+VERSAO_ASSETS = "5.0.3"
 LIMITE_SEM_SINAL_MINUTOS = 24 * 60
 RAIZ_PROJETO = Path(__file__).resolve().parent.parent
 # Repositório público exibido no rodapé da landing. Pode ser trocado por
