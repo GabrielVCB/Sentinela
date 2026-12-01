@@ -93,6 +93,7 @@ const CHAVES = {
   configuracao: "configuracao",
   cache: "cacheConfig",
   status: "statusConexao",
+  sincronizacao: "estadoSincronizacao",
   fila: "filaAlertasPendentes",
   filaAntiga: "filaAlertas",
   ultimoAlerta: "ultimoAlerta",
@@ -452,6 +453,35 @@ async function registrarStatus(conectado, mensagem) {
   });
 }
 
+/**
+ * Estado compartilhado do trabalho em andamento. As Opções e o popup leem
+ * esta chave para mostrar "Sincronizando…" durante um teste/salvamento, em vez
+ * de deixar cada tela com um estado próprio que pode ficar preso.
+ */
+async function registrarSincronizacao(estado, mensagem) {
+  const dados = {
+    estado: estado === "sincronizando" || estado === "erro" ? estado : "ok",
+    mensagem: mensagem || "",
+    atualizadoEm: Date.now(),
+  };
+  if (estado === "sincronizando") dados.iniciadoEm = Date.now();
+  await salvarArmazenado(CHAVES.sincronizacao, dados);
+  try {
+    if (chrome.action && chrome.action.setBadgeText) {
+      chrome.action.setBadgeText({
+        text: estado === "sincronizando" ? "…" : estado === "erro" ? "!" : "",
+      });
+      if (chrome.action.setBadgeBackgroundColor) {
+        chrome.action.setBadgeBackgroundColor({
+          color: estado === "erro" ? "#B3261E" : "#01986D",
+        });
+      }
+    }
+  } catch (erro) {
+    /* navegador sem badge: o estado nas Opções continua funcionando */
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Rede
 // ---------------------------------------------------------------------------
@@ -711,6 +741,7 @@ async function sincronizarConfigInterno(forcar, verificarRemoto) {
     return cache;
   }
 
+  await registrarSincronizacao("sincronizando", "Atualizando configuração…");
   try {
     const configuracao = await obterConfiguracao();
     if (!configuracao.serverUrl) {
@@ -764,10 +795,12 @@ async function sincronizarConfigInterno(forcar, verificarRemoto) {
     // desconectou este navegador, a chamada de /api/config já retorna 403.
     await registrarDispositivo(configuracao);
     await salvarArmazenado(CHAVES.registroDispositivo, Date.now());
+    await registrarSincronizacao("ok", "Configuração sincronizada.");
     return novoCache;
   } catch (erro) {
     const mensagem = erro instanceof Error ? erro.message : "Falha de conexão.";
     await registrarStatus(false, `Sem conexão: ${mensagem}`);
+    await registrarSincronizacao("erro", mensagem);
     // Um dispositivo desconectado não deve continuar aplicando a última cópia
     // da matriz. O painel é a fonte de verdade; a extensão só volta depois de
     // ser reinstalada e registrar um novo identificador.
@@ -976,8 +1009,15 @@ chrome.runtime.onMessage.addListener(function (mensagem, remetente, responder) {
       if (mensagem.tipo === "SINCRONIZAR_AGORA") {
         // Usado apenas pelo clique em Salvar das Opções; não há mais botão
         // manual de sincronização na interface.
+        await registrarSincronizacao("sincronizando", "Salvando configuração…");
         const cache = await sincronizarConfig(true, false);
-        responder({ ok: Boolean(cache), cache: cache });
+        const status = await lerArmazenado(CHAVES.status, null);
+        const conectado = Boolean(status && status.conectado);
+        await registrarSincronizacao(
+          conectado ? "ok" : "erro",
+          conectado ? "Configuração sincronizada." : (status && status.mensagem) || "",
+        );
+        responder({ ok: conectado, cache: cache, status: status });
         return;
       }
 
@@ -993,6 +1033,7 @@ chrome.runtime.onMessage.addListener(function (mensagem, remetente, responder) {
 
       if (mensagem.tipo === "TESTAR_CONEXAO") {
         try {
+          await registrarSincronizacao("sincronizando", "Testando conexão…");
           const inicio = Date.now();
           const configuracao = await obterConfiguracao();
           const base = normalizarUrl(configuracao.serverUrl);
@@ -1018,6 +1059,7 @@ chrome.runtime.onMessage.addListener(function (mensagem, remetente, responder) {
           await registrarDispositivo(configuracao);
           const totalRegras = resposta && Array.isArray(resposta.regras) ? resposta.regras.length : 0;
           await registrarStatus(true, "Conexão estabelecida.");
+          await registrarSincronizacao("ok", "Conexão estabelecida.");
           responder({
             ok: true,
             mensagem: `${totalRegras} ${totalRegras === 1 ? "regra" : "regras"}`,
@@ -1027,6 +1069,7 @@ chrome.runtime.onMessage.addListener(function (mensagem, remetente, responder) {
         } catch (erro) {
           const texto = erro instanceof Error ? erro.message : "Servidor indisponível.";
           await registrarStatus(false, texto);
+          await registrarSincronizacao("erro", texto);
           responder({ ok: false, mensagem: texto });
         }
         return;
@@ -1054,13 +1097,15 @@ chrome.runtime.onMessage.addListener(function (mensagem, remetente, responder) {
       }
 
       if (mensagem.tipo === "OBTER_ESTADO") {
-        const [configuracao, status, cache, ultimoAlerta, sitesPendentes] = await Promise.all([
-          obterConfiguracao(),
-          lerArmazenado(CHAVES.status, null),
-          lerArmazenado(CHAVES.cache, null),
-          lerArmazenado(CHAVES.ultimoAlerta, null),
-          lerArmazenado(CHAVES.sitesPendentes, []),
-        ]);
+        const [configuracao, status, cache, ultimoAlerta, sitesPendentes, sincronizacao] =
+          await Promise.all([
+            obterConfiguracao(),
+            lerArmazenado(CHAVES.status, null),
+            lerArmazenado(CHAVES.cache, null),
+            lerArmazenado(CHAVES.ultimoAlerta, null),
+            lerArmazenado(CHAVES.sitesPendentes, []),
+            lerArmazenado(CHAVES.sincronizacao, null),
+          ]);
         // O popup mostra a política do servidor, não uma preferência local.
         const politica = cache
           ? {
@@ -1072,6 +1117,7 @@ chrome.runtime.onMessage.addListener(function (mensagem, remetente, responder) {
           ok: true,
           configuracao: { ...configuracao, ...politica },
           status: status,
+          sincronizacao: sincronizacao,
           ultimoAlerta: ultimoAlerta,
           versao: VERSAO_EXTENSAO,
           dispositivoId: await obterDispositivoId(),

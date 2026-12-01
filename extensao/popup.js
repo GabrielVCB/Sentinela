@@ -31,7 +31,13 @@ async function enviar(mensagem) {
 function pintarStatus(conectado, texto, estado) {
   elementos.statusTexto.textContent = texto || "Desconectado";
   const classe =
-    estado === "erro" ? "status-erro" : conectado ? "status-ok" : "status-neutro";
+    estado === "erro"
+      ? "status-erro"
+      : estado === "observacao"
+        ? "status-observacao"
+        : conectado
+          ? "status-ok"
+          : "status-neutro";
   elementos.statusTexto.className = "badge " + classe;
 }
 
@@ -76,7 +82,15 @@ async function carregar() {
       (falhaSincronizacao ? " · falha na tentativa mais recente" : "")
     : "Nenhuma sincronização concluída.";
 
-  if (!(configuracao.apiToken || "").trim()) {
+  const sincronizando = Boolean(
+    estado.sincronizacao &&
+      estado.sincronizacao.estado === "sincronizando" &&
+      (!estado.sincronizacao.iniciadoEm ||
+        Date.now() - Number(estado.sincronizacao.iniciadoEm) < 45000),
+  );
+  if (sincronizando) {
+    pintarStatus(false, "Sincronizando…", "observacao");
+  } else if (!(configuracao.apiToken || "").trim()) {
     pintarStatus(false, "Não configurado", "neutro");
   } else if (estado.status && estado.status.conectado) {
     pintarStatus(true, "Conectado");
@@ -86,6 +100,9 @@ async function carregar() {
     pintarStatus(false, "Sem conexão", "erro");
   } else {
     pintarStatus(false, "Nunca sincronizado", "neutro");
+  }
+  if (sincronizando && elementos.resultadoTeste && !elementos.resultadoTeste.textContent) {
+    elementos.resultadoTeste.textContent = "Sincronizando configuração…";
   }
   if (elementos.resultadoTeste && !elementos.resultadoTeste.textContent) {
     elementos.resultadoTeste.textContent = estado.status && estado.status.mensagem
@@ -176,7 +193,14 @@ document.addEventListener("DOMContentLoaded", function () {
   // atualiza sozinho sem precisar ser fechado e reaberto.
   chrome.storage.onChanged.addListener(function (mudancas, area) {
     if (area !== "local") return;
-    if (!mudancas.cacheConfig && !mudancas.configuracao) return;
+    if (
+      !mudancas.cacheConfig &&
+      !mudancas.configuracao &&
+      !mudancas.estadoSincronizacao &&
+      !mudancas.statusConexao
+    ) {
+      return;
+    }
     void carregar();
   });
 

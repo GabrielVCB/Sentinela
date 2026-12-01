@@ -3,7 +3,7 @@
   "name": "Sentinela · Governança de IA",
   "short_name": "Sentinela",
   "version": "5.0.0",
-  "description": "O Sentinela ajuda a identificar possíveis dados sensíveis durante o uso de ferramentas de inteligência artificial, emitindo alertas antes do envio das informações.",
+  "description": "O Sentinela ajuda a identificar possíveis dados sensíveis durante o uso de ferramentas de inteligência artificial.",
   "homepage_url": "https://github.com/GabrielVCB/sentinela",
   "permissions": [
     "storage",

@@ -1,20 +1,7 @@
 {% extends "base.html" %}
-{% block titulo %}Painel · Sentinela{% endblock %}
+{% block titulo %}Sentinela · Painel{% endblock %}
 
 {% block corpo %}
-{# A espera de abertura só existe no painel real, cuja primeira consulta vai ao
-   banco. Na demonstração os dados são locais: o painel aparece direto. #}
-{% if not demo %}
-<div class="carregando-tela" id="carregando-inicial" role="status" aria-live="polite">
-  <div class="carregando-caixa">
-    <img class="carregando-logo" src="{{ url_for('static', filename='sentinela-logo.svg') }}?v={{ versao_assets }}" alt="" aria-hidden="true" />
-    <p class="carregando-texto">Carregando o painel…</p>
-    <p class="carregando-detalhe" id="carregando-detalhe" hidden></p>
-    <button type="button" class="botao pequeno carregando-acao" id="carregando-repetir" hidden>Tentar de novo</button>
-  </div>
-</div>
-{% endif %}
-
 <div class="app{% if demo %} app-demo{% endif %}">
   <aside class="menu">
     <a class="marca-bloco" href="/">
@@ -59,10 +46,10 @@
       <div class="linha-aparencia">
         <p class="rotulo">Aparência</p>
         <div class="seletor-tema" role="group" aria-label="Aparência">
-          <button type="button" class="opcao-tema" data-tema-opcao="claro" aria-pressed="true" aria-label="Modo claro" title="Modo claro">
+          <button type="button" class="opcao-tema" data-tema-opcao="claro" aria-pressed="true" aria-label="Modo claro">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2" /><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6" /></svg>
           </button>
-          <button type="button" class="opcao-tema" data-tema-opcao="escuro" aria-pressed="false" aria-label="Modo escuro" title="Modo escuro">
+          <button type="button" class="opcao-tema" data-tema-opcao="escuro" aria-pressed="false" aria-label="Modo escuro">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.2A8.2 8.2 0 0 1 9.8 4a8.2 8.2 0 1 0 10.2 10.2Z" /></svg>
           </button>
         </div>
@@ -201,7 +188,7 @@
             <label class="campo-inline">
               <span class="rotulo">
                 Tolerância (%)
-                <button type="button" class="info-aba" data-info="tolerancia" aria-label="Sobre Tolerância" title="Percentual de alertas de risco alto a partir do qual um departamento é marcado como crítico. Vale para departamentos com ao menos 3 alertas; abaixo disso, ficam em observação.">i</button>
+                <button type="button" class="info-aba" data-info="tolerancia" aria-label="Sobre Tolerância" title="Percentual de risco alto que torna um departamento crítico, com no mínimo 3 alertas.">i</button>
               </span>
               <input type="number" id="limiar" min="0" max="100" value="{{ limiar_padrao }}" />
             </label>
@@ -721,7 +708,7 @@
 
     <label class="campo">
       <span class="rotulo">Usuário</span>
-      <input type="text" id="admin-usuario" maxlength="40" placeholder="Ex.: maria.souza" required />
+      <input type="text" id="admin-usuario" maxlength="40" required />
     </label>
     <label class="campo" id="campo-senha-atual" hidden>
       <span class="rotulo">Senha atual (a sua, para confirmar)</span>

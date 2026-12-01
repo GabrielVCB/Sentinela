@@ -640,7 +640,10 @@ def _semear_matriz(conexao_aberta: _Conexao, forcar_atualizacao: bool) -> None:
 
         for regra in regras_de_seed.get(area["nome"], []):
             existente = conexao_aberta.execute(
-                "SELECT id, risco, risco_personalizado FROM regras WHERE area_id = ? AND nome = ?",
+                """
+                SELECT id, risco, risco_personalizado, categoria
+                FROM regras WHERE area_id = ? AND nome = ?
+                """,
                 (area_id, regra["nome"]),
             ).fetchone()
             if existente is None:
@@ -667,6 +670,19 @@ def _semear_matriz(conexao_aberta: _Conexao, forcar_atualizacao: bool) -> None:
                     "UPDATE regras SET risco = ? WHERE id = ? AND risco_personalizado = 0",
                     (regra["risco"], existente["id"]),
                 )
+
+            # Bancos criados antes da coluna de categoria ficaram com as regras
+            # sem classificação. Preenche apenas o vazio: uma categoria já
+            # definida pelo administrador não é sobrescrita.
+            if existente is not None and not (existente.get("categoria") or "").strip():
+                if regra.get("categoria"):
+                    conexao_aberta.execute(
+                        """
+                        UPDATE regras SET categoria = ?
+                        WHERE id = ? AND (categoria IS NULL OR TRIM(categoria) = '')
+                        """,
+                        (regra["categoria"], existente["id"]),
+                    )
 
 
 def _atualizar_descricoes_departamentos(conexao_aberta: _Conexao) -> None:
@@ -1251,7 +1267,7 @@ def listar_dispositivos(dias_removidos: int = 30) -> list:
     """Lista dispositivos ativos e remoções recentes.
 
     As remoções ficam visíveis por alguns dias para o painel mostrar o status
-    “Removida”. Depois disso, deixam de aparecer na listagem.
+    “Removido”. Depois disso, deixam de aparecer na listagem.
     """
     dias = max(1, min(int(dias_removidos), 365))
     corte = (datetime.utcnow() - timedelta(days=dias)).isoformat(timespec="seconds")

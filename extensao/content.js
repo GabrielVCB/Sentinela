@@ -86,12 +86,16 @@
     "gemini.google.com": {
       nome: "Gemini",
       campos: [
-        'rich-textarea div[contenteditable="true"]',
-        'rich-textarea .ql-editor',
-        'div.ql-editor[contenteditable="true"]',
+        "rich-textarea [contenteditable]:not([contenteditable='false'])",
+        "rich-textarea .ql-editor",
+        "div.ql-editor[contenteditable]",
+        "[contenteditable='plaintext-only'][role='textbox']",
+        "[contenteditable='plaintext-only']",
         'div[contenteditable="true"][role="textbox"]',
         'div[contenteditable="true"][aria-label]',
         'div[contenteditable="true"]',
+        'textarea[aria-label*="prompt" i]',
+        'textarea[placeholder*="Gemini" i]',
         "textarea",
       ],
       enviar: [
@@ -158,7 +162,7 @@
   var SITES_POR_HOST = {};
   var CAMPOS_GENERICOS = [
     "textarea",
-    'div[contenteditable="true"]',
+    "[contenteditable]:not([contenteditable='false'])",
     '[role="textbox"]',
   ];
   var ENVIAR_GENERICOS = [
@@ -195,12 +199,22 @@
         // Chats adicionados pelo painel não têm um DOM conhecido para
         // confirmar a remoção visual de anexos.
         custom: site.padrao === false,
-        campos:
-          Array.isArray(site.campos) && site.campos.length
-            ? site.campos.slice()
-            : base
-              ? base.campos.slice()
-              : CAMPOS_GENERICOS.slice(),
+        // Para IAs conhecidas, combina os seletores do servidor com os do
+        // código. Assim um catálogo antigo no banco não apaga um seletor novo
+        // (o Gemini já mudou o compositor mais de uma vez).
+        campos: (function () {
+          var lista = [];
+          var fontes = [];
+          if (base) fontes.push(base.campos);
+          if (Array.isArray(site.campos) && site.campos.length) fontes.push(site.campos);
+          if (!fontes.length) fontes.push(CAMPOS_GENERICOS);
+          fontes.forEach(function (fonte) {
+            fonte.forEach(function (seletor) {
+              if (seletor && lista.indexOf(seletor) < 0) lista.push(seletor);
+            });
+          });
+          return lista;
+        })(),
         enviar:
           Array.isArray(site.enviar) && site.enviar.length
             ? site.enviar.slice()
@@ -795,7 +809,12 @@
     "[data-message-author-role]",
     "[data-testid*='conversation-turn']",
     "[data-testid*='code-block']",
-    "article",
+    // `article` sozinho é largo demais: algumas telas envolvem o compositor
+    // em um article de layout e o campo deixava de ser reconhecido.
+    "article[data-message-author-role]",
+    "article[data-testid*='conversation' i]",
+    "article[class*='message' i]",
+    "article[class*='response' i]",
     "pre",
     "code",
     ".markdown",
@@ -1002,14 +1021,14 @@
     }
     if (!alvo || alvo === document.body || !alvo.matches) return null;
     if (
-      alvo.matches('textarea, [contenteditable="true"], [role="textbox"]') &&
+      alvo.matches('textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"]') &&
       elementoVisivel(alvo) &&
       campoValido(alvo) &&
       parecePrompt(alvo)
     ) {
       return alvo;
     }
-    var pai = alvo.closest('[contenteditable="true"], [role="textbox"]');
+    var pai = alvo.closest('[contenteditable]:not([contenteditable="false"]), [role="textbox"]');
     if (pai && elementoVisivel(pai) && campoValido(pai) && parecePrompt(pai)) return pai;
     return null;
   }
@@ -1124,7 +1143,7 @@
     // próprio papel do elemento — inclusive um rascunho que não está focado.
     if (!escolhido) {
       var genericos = consultarCampo(
-        'textarea, [contenteditable="true"], [role="textbox"]',
+        "textarea, [contenteditable]:not([contenteditable='false']), [role='textbox']",
       );
       escolhido = escolherCampo(genericos, true);
       if (!escolhido) {

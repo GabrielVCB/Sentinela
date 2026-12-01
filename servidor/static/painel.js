@@ -41,6 +41,9 @@ const estado = {
   monitoramento: null,
   sites: [],
   dispositivos: [],
+  // Removidos nesta visita: continuam visíveis até sair da aba. Ao voltar,
+  // a lista é recarregada sem eles.
+  removidosVisiveis: new Set(),
   euSuperadmin: false,
   periodoGrafico: 14,
   secoesCarregadas: {},
@@ -54,6 +57,16 @@ const estado = {
 const CHAVE_FILTROS_ALERTAS = "sentinela-filtros-alertas";
 
 const CHAVE_TEMA = "sentinela-tema";
+
+const ROTULO_CATEGORIA = {
+  "dados-pessoais": "Dados pessoais",
+  "dados-sensiveis": "Dados pessoais sensíveis",
+  financeiro: "Informações financeiras e comerciais",
+  juridico: "Documentos jurídicos",
+  estrategia: "Estratégia e projetos",
+  credenciais: "Credenciais e acessos",
+  infraestrutura: "Código e infraestrutura",
+};
 
 const ROTULO_NIVEL = {
   baixo: "Baixo",
@@ -141,66 +154,6 @@ function criar(tag, classe, texto) {
 
 function limpar(elemento) {
   elemento.replaceChildren();
-}
-
-// ---------------------------------------------------------------------------
-// Carregamento
-// ---------------------------------------------------------------------------
-
-// A tela de carregamento cobre o painel até a primeira carga terminar. Se a
-// rede estiver lenta, ela mesma avisa: assim o atraso é lido como conexão da
-// máquina, não como painel travado.
-const CARREGAMENTO_LENTO = 6000;
-const CARREGAMENTO_SEM_RESPOSTA = 20000;
-let temporizadoresCarregamento = [];
-
-function encerrarTemporizadoresCarregamento() {
-  temporizadoresCarregamento.forEach(function (timer) {
-    window.clearTimeout(timer);
-  });
-  temporizadoresCarregamento = [];
-}
-
-function prepararCarregamento() {
-  const tela = $("carregando-inicial");
-  if (!tela) return;
-  const detalhe = $("carregando-detalhe");
-  const repetir = $("carregando-repetir");
-  tela.hidden = false;
-  tela.classList.remove("saindo");
-
-  temporizadoresCarregamento.push(
-    window.setTimeout(function () {
-      if (!detalhe || tela.hidden) return;
-      detalhe.textContent = "Conexão lenta. Continuamos tentando.";
-      detalhe.hidden = false;
-    }, CARREGAMENTO_LENTO),
-  );
-
-  temporizadoresCarregamento.push(
-    window.setTimeout(function () {
-      if (!detalhe || tela.hidden) return;
-      detalhe.textContent = "O servidor não respondeu. Verifique a conexão e tente de novo.";
-      detalhe.hidden = false;
-      if (repetir) repetir.hidden = false;
-    }, CARREGAMENTO_SEM_RESPOSTA),
-  );
-
-  if (repetir && !repetir.dataset.ligado) {
-    repetir.dataset.ligado = "1";
-    repetir.addEventListener("click", function () {
-      window.location.reload();
-    });
-  }
-}
-
-function liberarCarregamento() {
-  const tela = $("carregando-inicial");
-  if (!tela) return;
-  encerrarTemporizadoresCarregamento();
-  // A tela sai assim que a carga termina, sem espera de transição.
-  tela.hidden = true;
-  tela.classList.remove("saindo");
 }
 
 /**
@@ -451,7 +404,7 @@ function badge(nivel) {
 const ROTULO_STATUS_DISPOSITIVO = {
   ativo: "Ativo",
   sem_sinal: "Sem sinal",
-  removida: "Removida",
+  removida: "Removido",
   desatualizada: "Desatualizada",
 };
 
@@ -607,16 +560,6 @@ function atualizarRotuloTema() {
   });
 }
 
-function definirTema(tema) {
-  if (tema !== "claro" && tema !== "escuro") return;
-  const atual = document.documentElement.dataset.tema === "escuro" ? "escuro" : "claro";
-  if (tema === atual) {
-    atualizarRotuloTema();
-    return;
-  }
-  alternarTema();
-}
-
 function alternarTema() {
   const escuro = document.documentElement.dataset.tema === "escuro";
   const tema = escuro ? "claro" : "escuro";
@@ -636,6 +579,9 @@ function alternarTema() {
 }
 
 function irPara(secao) {
+  if (estado.secao === "monitoramento" && secao !== "monitoramento") {
+    estado.removidosVisiveis.clear();
+  }
   estado.secao = secao;
   document.querySelectorAll("[data-painel]").forEach(function (bloco) {
     bloco.classList.toggle("ativa", bloco.dataset.painel === secao);
@@ -1694,7 +1640,13 @@ function renderizarRegras() {
     }
     linha.appendChild(nome);
 
-    linha.appendChild(criar("td", "", regra.categoria_nome || "—"));
+    linha.appendChild(
+      criar(
+        "td",
+        "",
+        regra.categoria_nome || ROTULO_CATEGORIA[regra.categoria] || "—",
+      ),
+    );
     linha.appendChild(criar("td", "", rotuloTipo(regra.tipo)));
 
     const risco = criar("td");
@@ -2309,10 +2261,20 @@ async function carregarDispositivos() {
   estado.dispositivos = dados.dispositivos || [];
   limpar(corpo);
 
-  const atuais = estado.dispositivos.filter(function (dispositivo) {
+  // Um dispositivo removido só permanece na tabela enquanto a aba de
+  // monitoramento não for deixada. Na próxima visita ele já não aparece.
+  const visiveis = estado.dispositivos.filter(function (dispositivo) {
+    return (
+      dispositivo.status !== "removida" ||
+      estado.removidosVisiveis.has(String(dispositivo.id))
+    );
+  });
+  const atuais = visiveis.filter(function (dispositivo) {
     return dispositivo.codigo_atual && dispositivo.status !== "removida";
   }).length;
-  const removidos = Number(dados.removidos) || 0;
+  const removidos = visiveis.filter(function (dispositivo) {
+    return dispositivo.status === "removida";
+  }).length;
   $("resumo-dispositivos").textContent =
     plural(dados.total, "dispositivo conectado", "dispositivos conectados") +
     " · " +
@@ -2324,7 +2286,7 @@ async function carregarDispositivos() {
   definirValorCarregado($("monitoramento-dispositivos"), numero(dados.total));
 
   corpo.setAttribute("aria-busy", "false");
-  if (!estado.dispositivos.length) {
+  if (!visiveis.length) {
     estadoVazioTabela(
       corpo,
       6,
@@ -2334,7 +2296,7 @@ async function carregarDispositivos() {
     return;
   }
 
-  estado.dispositivos.forEach(function (dispositivo) {
+  visiveis.forEach(function (dispositivo) {
     const linha = criar("tr");
 
     const colaborador = criar("td");
@@ -2374,6 +2336,7 @@ async function carregarDispositivos() {
               await api("/api/admin/dispositivos/" + encodeURIComponent(dispositivo.id), {
                 method: "DELETE",
               });
+              estado.removidosVisiveis.add(String(dispositivo.id));
               avisar("Dispositivo desconectado.");
               await Promise.all([carregarDispositivos(), carregarInstalacao()]);
             } catch (erro) {
@@ -2921,11 +2884,13 @@ function ligarEventos() {
     });
   });
 
-  document.querySelectorAll("[data-tema-opcao]").forEach(function (opcao) {
-    opcao.addEventListener("click", function () {
-      definirTema(opcao.dataset.temaOpcao);
-    });
-  });
+  // O indicador é um único controle: clicar em qualquer parte — inclusive no
+  // ícone do modo atual — alterna entre claro e escuro. Os botões continuam
+  // acessíveis por teclado e o clique deles sobe para o seletor.
+  const seletorTema = document.querySelector(".seletor-tema");
+  if (seletorTema) {
+    seletorTema.addEventListener("click", alternarTema);
+  }
 
   document.querySelectorAll("[data-periodo]").forEach(function (botao) {
     botao.addEventListener("click", function () {
@@ -3314,36 +3279,36 @@ function ligarEventos() {
 
   const INFORMACOES_ABAS = {
     visao:
-      "Resume o que os alertas do período mostram: quantos foram gerados, em quais níveis de risco, quais departamentos concentram o risco, quais categorias foram identificadas e qual foi o comportamento dos colaboradores após o aviso. É também nesta tela que se define a tolerância usada para classificar departamentos na tabela de comportamento.",
+      "Reúne os indicadores do período: alertas, risco alto, envios após aviso, evolução semanal e distribuição por departamento. A tolerância definida aqui classifica os departamentos na tabela de comportamento.",
     cancelamentos:
-      "Este indicador apresenta a proporção de cancelamentos após alertas de risco médio e alto. O percentual é calculado dividindo o número de cancelamentos pelo total de alertas desses níveis com decisão registrada, multiplicado por 100. O resultado consolidado considera a quantidade de registros de cada nível, e não a média simples dos percentuais. O cancelamento indica que o envio não foi realizado após o alerta, mas não comprova, isoladamente, que um vazamento teria ocorrido.",
+      "Percentual de alertas de risco médio ou alto cancelados após o aviso. O cálculo usa cancelamentos divididos pelos alertas desses níveis com decisão registrada, ponderado pelo volume de cada nível. Cancelar não confirma que haveria vazamento.",
     mapa:
-      "Cada célula conta os alertas do departamento naquele nível de risco. A cor identifica o nível e a intensidade cresce com a quantidade, para comparar as células de relance. A coluna Total soma os alertas do departamento.",
+      "Conta os alertas de cada departamento por nível de risco. A cor indica o nível e a intensidade cresce com o volume; a coluna Total soma os alertas do departamento.",
     tendencia:
-      "Envios após o aviso, por semana: mostra se o aviso muda o comportamento ao longo do tempo. Cada ponto é uma semana com alertas; semanas sem registros ficam como lacuna, sem taxa. Tendência da taxa de envio: comparação entre o período atual e o anterior.",
+      "Mostra os envios após o aviso por semana e a variação da taxa em relação ao período anterior. Semanas sem registros aparecem como lacuna, sem taxa.",
     tolerancia:
-      "Percentual de alertas de risco alto a partir do qual um departamento é marcado como crítico. Vale para departamentos com ao menos 3 alertas; abaixo disso, ficam em observação.",
+      "Percentual de alertas de risco alto a partir do qual um departamento é crítico. A classificação exige ao menos 3 alertas; abaixo disso, o departamento fica em observação.",
     alertas:
-      "Registra cada aviso exibido nas extensões, com a IA usada, o departamento, o colaborador, a origem (texto, imagem ou PDF), o nível de risco, as categorias identificadas e a decisão de enviar ou cancelar. O conteúdo da conversa não é guardado. Os registros podem ser filtrados por data, departamento e nível, exportados em CSV ou PDF e mantidos pelo período de retenção definido aqui.",
+      "Registra cada aviso exibido, com IA, departamento, colaborador, origem, nível, categorias identificadas e decisão de enviar ou cancelar. O conteúdo da conversa não é armazenado. A lista pode ser filtrada e exportada em CSV ou PDF.",
     regras:
-      "Reúne as regras que a extensão usa para identificar dados sensíveis. As regras são globais: valem para todos os colaboradores, independentemente do departamento. Cada regra tem uma categoria de informação, um nível de risco (baixo, médio ou alto) e um padrão de busca, que pode ser uma palavra-chave ou uma expressão regular. As regras podem ser criadas, editadas, ativadas, desativadas e excluídas, e as mudanças chegam às extensões automaticamente.",
+      "Define o que a extensão procura: categoria de informação, risco e padrão (palavra-chave ou regex). As regras são globais e chegam às extensões na próxima sincronização.",
     areas:
-      "Lista os departamentos da empresa. O painel é a fonte oficial da lista: o que é criado, renomeado ou excluído aqui chega às Opções da extensão na próxima sincronização. O departamento identifica onde cada colaborador trabalha, já que ele escolhe a área na extensão, e permite comparar risco e letramento entre as áreas. As regras não pertencem a departamentos. Ao excluir, os alertas anteriores mantêm o nome do departamento como registro histórico.",
+      "Mantém os departamentos disponíveis nas Opções da extensão. Regras não pertencem a departamentos. Ao excluir uma área, os alertas anteriores preservam o nome como histórico.",
     mensagens:
-      "Define os textos que o colaborador lê no aviso exibido antes do envio, com uma mensagem para cada situação: risco baixo, quando há detecções de baixo risco; sem detecções, quando nada sensível é encontrado e o aviso exibe o selo de verificação; risco médio; e risco alto. Como o nível e as categorias identificadas já aparecem no próprio aviso, as mensagens trazem apenas a orientação, com limite de caracteres para manter o aviso curto. As alterações chegam às extensões automaticamente.",
+      "Define a orientação exibida antes do envio para risco baixo, sem detecções, risco médio e risco alto. Nível e categorias já aparecem no aviso; aqui entra apenas o texto educativo, com limite de caracteres e sincronização automática.",
     monitoramento:
-      "Define como as extensões se comportam em toda a empresa: se o monitoramento está ativo e quais IAs são acompanhadas. O estado exibido reflete a política real do servidor e o contato dos dispositivos; a ausência de alertas no período não é usada como prova de que o monitoramento esteja funcionando. O monitoramento geral e os interruptores de cada IA são salvos automaticamente. A lista mostra colaborador, departamento, alertas emitidos e status: Ativo (contato recente e código atual), Desatualizada (contato recente, mas com código antigo), Sem sinal (sem contato há mais de 24 horas; inclui computador desligado, sem rede ou extensão desativada/removida sem aviso) e Removida (desconectada pelo painel; fica visível por 30 dias). Aqui ficam ainda o código de conexão e o download da extensão.",
+      "Controla o monitoramento geral e as IAs acompanhadas. Status: Ativo (contato recente e código atual), Desatualizada (código antigo), Sem sinal (mais de 24 h sem contato) e Removido (desconectado pelo painel; some ao sair desta aba). Aqui também ficam o código de conexão e o download da extensão.",
     efetividade: function () {
       return (
-        "A taxa considera os alertas em que o colaborador escolheu enviar, divididos pelo total de alertas do departamento. A situação usa a tolerância de risco alto e só classifica departamentos com pelo menos 3 alertas. Departamentos que ultrapassaram a tolerância permitem identificar rapidamente onde a taxa de envio após alerta supera o limite estabelecido. " +
+        "Taxa de envio após alerta por departamento, calculada sobre o total de alertas. A situação usa a tolerância de risco alto e exige ao menos 3 alertas. " +
         plural(estado.gargalos || 0, "departamento crítico", "departamentos críticos") +
         " nesta seleção."
       );
     },
     administradores:
-      "Gerencia as contas que acessam o painel. O superadmin, primeiro administrador criado, não pode ser excluído e é o único que cria e exclui outras contas. As demais contas usam o painel e podem trocar a própria senha. O histórico de atividades mostra quem fez cada alteração, com navegação por páginas; apenas o superadmin pode apagar todo esse histórico.",
+      "Gerencia quem acessa o painel. O superadmin não pode ser excluído e é o único que cria ou exclui contas. Os demais administradores podem alterar a própria senha. O histórico registra as ações e só o superadmin pode apagá-lo.",
     codigo:
-      "Conecta a extensão ao painel e autoriza o envio de alertas ao painel.",
+      "Conecta a extensão ao painel e autoriza o envio de alertas. Renovar o código invalida o anterior; cada dispositivo precisa salvar o novo código.",
   };
 
   document.querySelectorAll(".info-aba").forEach(function (botao) {
@@ -3421,12 +3386,9 @@ function iniciarAtualizacaoAutomatica() {
 }
 
 document.addEventListener("DOMContentLoaded", function () {
-  prepararCarregamento();
   limitarDatasAoHoje();
   atualizarRotuloTema();
   ligarEventos();
-  Promise.resolve(irPara("visao"))
-    .catch(tratarErro)
-    .finally(liberarCarregamento);
+  Promise.resolve(irPara("visao")).catch(tratarErro);
   iniciarAtualizacaoAutomatica();
 });

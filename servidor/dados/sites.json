@@ -23,12 +23,16 @@
       "nome": "Gemini",
       "hosts": ["gemini.google.com"],
       "campos": [
-        "rich-textarea div[contenteditable=\"true\"]",
+        "rich-textarea [contenteditable]:not([contenteditable='false'])",
         "rich-textarea .ql-editor",
-        "div.ql-editor[contenteditable=\"true\"]",
+        "div.ql-editor[contenteditable]",
+        "[contenteditable='plaintext-only'][role='textbox']",
+        "[contenteditable='plaintext-only']",
         "div[contenteditable=\"true\"][role=\"textbox\"]",
         "div[contenteditable=\"true\"][aria-label]",
         "div[contenteditable=\"true\"]",
+        "textarea[aria-label*=\"prompt\" i]",
+        "textarea[placeholder*=\"Gemini\" i]",
         "textarea"
       ],
       "enviar": [

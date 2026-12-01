@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block titulo %}Sentinela · governança e letramento em IA{% endblock %}
+{% block titulo %}Sentinela{% endblock %}
 
 {# A landing é pública e deve ser indexada. Login, painel e demonstração
    continuam com noindex (definido no base.html) — a indexação não é usada como
@@ -70,7 +70,7 @@
           decisão de quem escreveu, nunca a conversa.
         </p>
         <div class="lp-hero-acoes">
-          <a class="botao lp-hero-demo" href="{{ url_for('demo.pagina') }}">Explorar demonstração</a>
+          <a class="botao lp-hero-demo" href="/demo/">Explorar demonstração</a>
           <button type="button" class="botao lp-hero-baixar" data-abrir-instalacao aria-haspopup="dialog" aria-controls="lp-instalacao">Baixar a extensão</button>
         </div>
         <span class="lp-hero-nota">Sem cadastro · dados fictícios</span>
@@ -625,7 +625,7 @@
             relatórios no mesmo lugar.
           </p>
           <div class="lp-acoes">
-            <a class="botao cta-botao" href="{{ url_for('demo.pagina') }}">Explorar demonstração</a>
+            <a class="botao cta-botao" href="/demo/">Explorar demonstração</a>
             <a class="botao cta-botao-secundario" href="{{ url_for('login') }}">Entrar no painel</a>
           </div>
         </div>

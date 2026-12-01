@@ -43,11 +43,18 @@ function codigoDaTela() {
 }
 
 const el = {};
+// Departamentos carregados do servidor. É usado também por idDoDepartamento
+// ao salvar uma identificação nova.
+const estado = { departamentos: [] };
 let avisoPermissao = "";
 let sitesConhecidos = [];
 let sitesTotais = [];
 let sitesPendentes = [];
 let configuracaoSalva = null;
+// Código para o qual a identificação atual foi confirmada. Não muda ao testar
+// um código novo: assim, se o teste falhar, departamento e colaborador antigos
+// continuam válidos até uma conexão bem-sucedida.
+let codigoDaConexao = "";
 
 /**
  * Servidor na internet exige permissão do navegador para ser acessado.
@@ -85,16 +92,31 @@ async function garantirPermissao(url) {
 
 function enviar(mensagem) {
   return new Promise(function (resolver) {
+    let concluido = false;
+    const finalizar = function (resposta) {
+      if (concluido) return;
+      concluido = true;
+      clearTimeout(temporizador);
+      resolver(resposta);
+    };
+    // Uma mensagem sem resposta não pode deixar a tela em "Atualizando"
+    // para sempre. O limite é maior que o timeout de rede do service worker.
+    const temporizador = setTimeout(function () {
+      finalizar({
+        ok: false,
+        erro: "O service worker demorou para responder. Tente novamente.",
+      });
+    }, 30000);
     try {
       chrome.runtime.sendMessage(mensagem, function (resposta) {
         if (chrome.runtime.lastError) {
-          resolver({ ok: false, erro: chrome.runtime.lastError.message });
+          finalizar({ ok: false, erro: chrome.runtime.lastError.message });
           return;
         }
-        resolver(resposta || { ok: false, erro: "Sem resposta do service worker." });
+        finalizar(resposta || { ok: false, erro: "Sem resposta do service worker." });
       });
     } catch (erro) {
-      resolver({ ok: false, erro: erro.message });
+      finalizar({ ok: false, erro: erro.message });
     }
   });
 }
@@ -307,7 +329,22 @@ async function autorizarPendentes() {
 }
 
 function estadoDaSincronizacao(estado) {
-  if (!estado.cache) return { texto: "Nunca sincronizado", chave: "neutro" };
+  if (!estado) return { texto: "Indisponível", chave: "erro" };
+  const andamento = estado.sincronizacao;
+  // Um worker interrompido pode deixar o registro em andamento. Depois de 45
+  // segundos ele não representa mais uma operação viva.
+  const emAndamento =
+    andamento &&
+    andamento.estado === "sincronizando" &&
+    (!andamento.iniciadoEm || Date.now() - Number(andamento.iniciadoEm) < 45000);
+  if (emAndamento) {
+    return { texto: "Sincronizando…", chave: "atencao" };
+  }
+  if (!estado.cache) {
+    return andamento && andamento.estado === "erro"
+      ? { texto: "Falha na sincronização", chave: "erro" }
+      : { texto: "Nunca sincronizado", chave: "neutro" };
+  }
   if (estado.status && estado.status.mensagem && !estado.status.conectado) {
     return { texto: "Falha na sincronização", chave: "erro" };
   }
@@ -319,6 +356,15 @@ function estadoDaSincronizacao(estado) {
 }
 
 function atualizarResumo(estado) {
+  if (!estado || !estado.ok) {
+    // Uma resposta perdida não pode deixar "Sincronizando…" na tela para
+    // sempre. O estado local continua visível e o próximo ciclo tenta de novo.
+    if (el.estadoSincronizacao) {
+      el.estadoSincronizacao.textContent = "Falha ao atualizar";
+      el.estadoSincronizacao.className = "estado-sincronizacao erro";
+    }
+    return;
+  }
   el.sincronizacao.textContent =
     estado.cache && estado.cache.atualizadoEm
       ? new Date(estado.cache.atualizadoEm).toLocaleString("pt-BR", {
@@ -330,9 +376,11 @@ function atualizarResumo(estado) {
         })
       : "nunca";
   if (el.sincronizacao) {
-    el.sincronizacao.title = estado.cache && estado.cache.atualizadoEm
+    const titulo = estado.cache && estado.cache.atualizadoEm
       ? new Date(estado.cache.atualizadoEm).toLocaleString("pt-BR")
       : "Nenhuma sincronização concluída.";
+    el.sincronizacao.dataset.tituloBase = titulo;
+    el.sincronizacao.title = titulo;
   }
   const sincronizacao = estadoDaSincronizacao(estado);
   if (el.estadoSincronizacao) {
@@ -361,16 +409,8 @@ function atualizarResumo(estado) {
     el.statusConexao.className =
       "valor-status " + (conectado ? "ok" : comErro ? "erro" : "neutro");
   }
-  if (el.statusPonto) {
-    el.statusPonto.className = "status-olhos " + (conectado ? "on" : "off");
-    el.statusPonto.alt = conectado ? "Conectado" : "Desconectado";
-    el.statusPonto.setAttribute("aria-label", conectado ? "Conectado" : "Desconectado");
-  }
-  if (el.statusPontoTexto) {
-    el.statusPontoTexto.textContent = conectado ? "Conectado" : "Desconectado";
-  }
   if (status && status.mensagem) {
-    el.sincronizacao.title = (el.sincronizacao.title || "") + " · " + status.mensagem;
+    el.sincronizacao.title = (el.sincronizacao.dataset.tituloBase || "") + " · " + status.mensagem;
   }
 }
 
@@ -441,14 +481,22 @@ async function carregar() {
     .replace(/\/+$/, "");
   el.token.value = configuracao.apiToken || "";
   el.colaborador.value = configuracao.colaborador || "";
+  codigoDaConexao = String(
+    configuracao.codigoIdentificado ||
+      (configuracao.departamento && configuracao.colaborador ? configuracao.apiToken : "") ||
+      "",
+  ).trim();
 
   const areas = estado.cache ? estado.cache.areas : [];
   montarDepartamentos(areas, configuracao.departamento);
-  configuracaoSalva = configuracoesDaTela();
-  atualizarPendente();
   // A lista do servidor é a fonte oficial: além de preencher a primeira
   // abertura, ela atualiza nomes renomeados e remove departamentos excluídos.
-  void carregarAreas(false);
+  // Aguarda a atualização antes de tirar a fotografia do que está salvo; sem
+  // isso, o departamento mudava logo depois e a tela ficava marcada como
+  // "Alterações não salvas" sem nenhuma edição do usuário.
+  await carregarAreas(false);
+  configuracaoSalva = configuracoesDaTela();
+  atualizarPendente();
   desenharSites(estado.sites, estado.sitesPendentes, configuracao.sitesAtivos);
   atualizarResumo(estado);
 }
@@ -459,25 +507,58 @@ async function salvar(silencioso, completo) {
     el.salvar.disabled = true;
     el.salvar.textContent = "Salvando…";
     if (el.estadoSincronizacao) {
-      el.estadoSincronizacao.textContent = "Atualizando";
+      el.estadoSincronizacao.textContent = "Sincronizando…";
       el.estadoSincronizacao.className = "estado-sincronizacao atencao";
     }
   }
   try {
     return await executarSalvamento(silencioso, completo);
+  } catch (erro) {
+    avisar(
+      el.resultadoSalvar,
+      erro instanceof Error ? erro.message : "Não foi possível salvar as configurações.",
+      "erro",
+    );
+    return false;
   } finally {
     if (!silencioso && el.salvar) {
       el.salvar.disabled = false;
       el.salvar.textContent = "Salvar conexão e identificação";
     }
     atualizarPendente();
+    // Mesmo que o service worker demore ou falhe, o estado visual sai de
+    // "Sincronizando…" e reflete a última informação persistida.
+    atualizarResumo(await enviar({ tipo: "OBTER_ESTADO" }));
   }
+}
+
+/**
+ * Um código novo identifica outro vínculo. A identificação anterior não pode
+ * ser reaproveitada: departamento e colaborador voltam a ficar em branco e o
+ * usuário precisa preencher de novo antes de salvar.
+ */
+async function limparIdentificacaoSalva() {
+  el.departamento.value = "";
+  el.colaborador.value = "";
+  const guardado = await chrome.storage.local.get("configuracao");
+  const configuracao = guardado.configuracao || {};
+  await chrome.storage.local.set({
+    configuracao: Object.assign({}, configuracao, {
+      departamento: "",
+      departamentoId: null,
+      colaborador: "",
+      codigoIdentificado: "",
+    }),
+  });
+  configuracaoSalva = configuracoesDaTela();
+  atualizarPendente();
 }
 
 async function executarSalvamento(silencioso, completo) {
   if (!silencioso) limparErrosCampos();
   const exigirIdentificacao = completo !== false;
-  const departamento = el.departamento.value.trim();
+  let departamento = el.departamento.value.trim();
+  let colaborador = el.colaborador.value.trim();
   const dadosCodigo = codigoDaTela();
 
   let endereco = null;
@@ -503,6 +584,12 @@ async function executarSalvamento(silencioso, completo) {
     return false;
   }
 
+  // Testar/sincronizar não devem apagar uma identificação já salva: quando o
+  // campo está vazio, o valor anterior é mantido. Se o código testado for novo
+  // e a conexão der certo, `testar()` limpa a identificação depois da resposta.
+  const guardado = await chrome.storage.local.get("configuracao");
+  const anterior = guardado.configuracao || {};
+
   if (exigirIdentificacao && !departamento) {
     const mensagem = "Escolha o departamento. Ele é obrigatório para identificar a origem do alerta.";
     if (!silencioso) marcarErroCampo(el.departamento, mensagem);
@@ -510,7 +597,6 @@ async function executarSalvamento(silencioso, completo) {
     return false;
   }
 
-  const colaborador = el.colaborador.value.trim();
   if (exigirIdentificacao && !colaborador) {
     const mensagem =
       "Informe o identificador do colaborador. Ele é obrigatório: os alertas não são anônimos.";
@@ -528,11 +614,6 @@ async function executarSalvamento(silencioso, completo) {
     }
   }
 
-  // Testar/sincronizar não devem apagar uma identificação já salva: quando o
-  // campo está vazio, o valor anterior é mantido.
-  const guardado = await chrome.storage.local.get("configuracao");
-  const anterior = guardado.configuracao || {};
-
   const escolhido = departamento || anterior.departamento || "";
   const departamentoId =
     departamento && departamento !== anterior.departamento
@@ -544,9 +625,13 @@ async function executarSalvamento(silencioso, completo) {
     departamento: escolhido,
     departamentoId: departamentoId,
     colaborador: colaborador || anterior.colaborador || "",
+    // Guarda qual código está associado à identificação. O teste de um código
+    // novo não troca este valor; só um salvamento completo o confirma.
+    codigoIdentificado: completo !== false ? codigo : anterior.codigoIdentificado || "",
   };
 
   await chrome.storage.local.set({ configuracao: configuracao });
+  if (completo !== false) codigoDaConexao = codigo;
   configuracaoSalva = configuracoesDaTela();
   atualizarPendente();
 
@@ -574,6 +659,11 @@ async function executarSalvamento(silencioso, completo) {
 async function testar() {
   // Testar a conexão só precisa do endereço e do código; departamento e
   // colaborador podem ser preenchidos depois, antes de salvar de fato.
+  const codigoAnterior = codigoDaConexao;
+  const codigoAtual = separarCodigo(el.token.value).apiToken;
+  const haviaIdentificacao = Boolean(
+    configuracaoSalva && (configuracaoSalva.departamento || configuracaoSalva.colaborador),
+  );
   const salvo = await salvar(true, false);
   if (!salvo) {
     avisar(el.resultadoConexao, el.resultadoSalvar.textContent, "erro");
@@ -610,6 +700,16 @@ async function testar() {
       linha.appendChild(valor);
       el.resultadoConexao.appendChild(linha);
     });
+    if (codigoAtual && codigoAtual !== codigoAnterior && haviaIdentificacao) {
+      await limparIdentificacaoSalva();
+      el.resultadoConexao.appendChild(
+        criarLinhaResultado(
+          "Identificação",
+          "Preencha departamento e colaborador novamente.",
+        ),
+      );
+    }
+    if (codigoAtual) codigoDaConexao = codigoAtual;
   } else {
     avisar(
       el.resultadoConexao,
@@ -618,6 +718,17 @@ async function testar() {
     );
   }
   atualizarResumo(await enviar({ tipo: "OBTER_ESTADO" }));
+}
+
+function criarLinhaResultado(rotuloTexto, valorTexto) {
+  const linha = document.createElement("div");
+  const rotulo = document.createElement("span");
+  rotulo.textContent = rotuloTexto;
+  const valor = document.createElement("strong");
+  valor.textContent = valorTexto;
+  linha.appendChild(rotulo);
+  linha.appendChild(valor);
+  return linha;
 }
 
 document.addEventListener("DOMContentLoaded", function () {
@@ -631,8 +742,6 @@ document.addEventListener("DOMContentLoaded", function () {
   el.copiar = document.getElementById("copiar-codigo");
   el.sitesStatus = document.getElementById("sites-status");
   el.permissaoSites = document.getElementById("permissao-sites");
-  el.statusPonto = document.getElementById("status-ponto");
-  el.statusPontoTexto = document.getElementById("status-ponto-texto");
   el.resultadoConexao = document.getElementById("resultado-conexao");
   el.resultadoSalvar = document.getElementById("resultado-salvar");
   el.testar = document.getElementById("testar");
@@ -728,8 +837,15 @@ document.addEventListener("DOMContentLoaded", function () {
       }
       return;
     }
-    if (!mudancas.cacheConfig) return;
-    void carregar();
+    if (mudancas.cacheConfig) {
+      void carregar();
+      return;
+    }
+    if (mudancas.estadoSincronizacao || mudancas.statusConexao) {
+      void (async function () {
+        atualizarResumo(await enviar({ tipo: "OBTER_ESTADO" }));
+      })();
+    }
   });
 
   void carregar();
