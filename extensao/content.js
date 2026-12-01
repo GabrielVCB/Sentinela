@@ -89,6 +89,10 @@
         "rich-textarea [contenteditable]:not([contenteditable='false'])",
         "rich-textarea .ql-editor",
         "rich-textarea textarea",
+        // O compositor atual do Gemini fica dentro de .text-input-field e o
+        // editor pode ser um contenteditable sem papel/label próprios.
+        ".text-input-field [contenteditable]:not([contenteditable='false'])",
+        ".text-input-field textarea",
         "div.ql-editor[contenteditable]",
         "[contenteditable='plaintext-only'][role='textbox']",
         "[contenteditable='plaintext-only'][data-placeholder]",

@@ -115,8 +115,12 @@ async function carregar() {
 
   const sincronizacao = estadoDaSincronizacao(estado);
   pintarSincronizacao(sincronizacao);
+  // Só uma falha de conexão merece texto aqui. Mensagens de sucesso do
+  // service worker ("Alerta registrado.") não são status da extensão e não
+  // devem aparecer quando o colaborador abre o popup.
   if (elementos.resultadoTeste && !elementos.resultadoTeste.textContent) {
-    elementos.resultadoTeste.textContent = estado.status && estado.status.mensagem
+    var falha = estado.status && estado.status.conectado === false;
+    elementos.resultadoTeste.textContent = falha && estado.status.mensagem
       ? estado.status.mensagem
       : "";
   }
