@@ -1028,13 +1028,31 @@
 
   function elementoVisivel(elemento) {
     if (!elemento) return false;
-    var retangulo = elemento.getBoundingClientRect();
-    if (retangulo.width < 40 || retangulo.height < 12) return false;
+    if (elemento.disabled || elemento.getAttribute("aria-hidden") === "true") return false;
     var estilo = window.getComputedStyle(elemento);
     if (estilo.display === "none" || estilo.visibility === "hidden") return false;
     if (Number(estilo.opacity) === 0) return false;
-    if (elemento.disabled || elemento.getAttribute("aria-hidden") === "true") return false;
-    return true;
+    var retangulo = elemento.getBoundingClientRect();
+    if (retangulo.width >= 40 && retangulo.height >= 12) return true;
+    // Editores ricos vazios podem ter altura zero enquanto o placeholder é
+    // desenhado pelo contêiner (o compositor do Gemini faz isso). Nesse caso,
+    // a caixa do compositor em volta decide se o campo está mesmo na tela.
+    var pai = paiNoDom(elemento);
+    for (var passos = 0; pai && pai.nodeType === 1 && passos < 3; passos++) {
+      var caixa = pai.getBoundingClientRect();
+      if (caixa.width >= 40 && caixa.height >= 12) {
+        var estiloPai = window.getComputedStyle(pai);
+        if (
+          estiloPai.display !== "none" &&
+          estiloPai.visibility !== "hidden" &&
+          Number(estiloPai.opacity) !== 0
+        ) {
+          return true;
+        }
+      }
+      pai = paiNoDom(pai);
+    }
+    return false;
   }
 
   /**
@@ -1053,6 +1071,23 @@
       }
       for (var i = 0; i < lista.length; i++) encontrados.push(lista[i]);
     }
+    return encontrados;
+  }
+
+  /**
+   * Consulta cada seletor separadamente. O catálogo do painel pode receber um
+   * seletor que este navegador não entende; em uma lista única
+   * (`a, b, c`) o `querySelectorAll` lança erro e nenhum candidato sobrava,
+   * mesmo com os outros seletores corretos.
+   */
+  function consultarCampos(seletores) {
+    var encontrados = [];
+    (Array.isArray(seletores) ? seletores : []).forEach(function (seletor) {
+      if (!seletor) return;
+      consultarCampo(seletor).forEach(function (elemento) {
+        if (encontrados.indexOf(elemento) < 0) encontrados.push(elemento);
+      });
+    });
     return encontrados;
   }
 
@@ -1157,6 +1192,7 @@
   // enviada em páginas monitoradas e só quando o estado muda, para não inundar
   // o service worker a cada varredura.
   var ultimoEstadoCampo = null;
+  var ultimoEnvioCampo = 0;
 
   function informarEstadoCampo(encontrado) {
     var site = estado.site;
@@ -1165,16 +1201,58 @@
     // pode continuar exibindo um aviso antigo de campo não encontrado.
     var situacao = encontrado === true ? "ok" : encontrado === false ? "sem-campo" : "inativo";
     var chave = String(site.id || site.nome || "") + "|" + situacao;
-    if (chave === ultimoEstadoCampo) return;
+    var agora = Date.now();
+    // Reenvia a mesma situação de tempos em tempos: se uma mensagem se perder
+    // (service worker reiniciado, extensão recarregada), o popup não fica
+    // preso a um aviso antigo de "campo não identificado".
+    if (chave === ultimoEstadoCampo && agora - ultimoEnvioCampo < 10000) return;
     ultimoEstadoCampo = chave;
+    ultimoEnvioCampo = agora;
     try {
-      chrome.runtime.sendMessage({
-        tipo: "ESTADO_CAMPO",
-        encontrado: encontrado === true ? true : encontrado === false ? false : null,
-        site: site.nome || "",
-      });
+      chrome.runtime.sendMessage(
+        {
+          tipo: "ESTADO_CAMPO",
+          encontrado: encontrado === true ? true : encontrado === false ? false : null,
+          site: site.nome || "",
+        },
+        function () {
+          // Sem destinatário (worker acordando ou extensão recarregada): libera
+          // a próxima varredura para tentar de novo.
+          if (chrome.runtime.lastError) {
+            ultimoEstadoCampo = null;
+            ultimoEnvioCampo = 0;
+          }
+        },
+      );
     } catch (erro) {
-      /* extensão recarregada: o service worker volta a perguntar depois */
+      ultimoEstadoCampo = null;
+      ultimoEnvioCampo = 0;
+    }
+  }
+
+  /**
+   * Deixa no console da página o que a varredura viu quando o compositor não
+   * foi encontrado. Sem isso, um site que muda o DOM de novo fica sem pista.
+   */
+  var diagnosticoCampoEm = 0;
+
+  function diagnosticarCampoAusente() {
+    var agora = Date.now();
+    if (agora - diagnosticoCampoEm < 30000) return;
+    diagnosticoCampoEm = agora;
+    try {
+      var editaveis = document.querySelectorAll(
+        "textarea, [contenteditable], [role='textbox']",
+      ).length;
+      console.info(
+        "[Sentinela] compositor não encontrado em " +
+          hostNormalizado() +
+          " (" +
+          editaveis +
+          " áreas editáveis na página).",
+      );
+    } catch (erro) {
+      /* console indisponível */
     }
   }
 
@@ -1205,8 +1283,7 @@
       renderizarBanner();
     }
 
-    var seletor = estado.site.campos.join(",");
-    var escolhido = escolherCampo(consultarCampo(seletor));
+    var escolhido = escolherCampo(consultarCampos(estado.site.campos));
 
     if (!escolhido) {
       // Nada no documento: varre as raízes de Shadow DOM (no máximo a cada 2 s).
@@ -1216,7 +1293,7 @@
         var raizes = coletarRaizesSombra();
         if (raizes.length !== estado.raizesSombra.length) {
           estado.raizesSombra = raizes;
-          escolhido = escolherCampo(consultarCampo(seletor));
+          escolhido = escolherCampo(consultarCampos(estado.site.campos));
         }
       }
     }
@@ -1269,6 +1346,7 @@
     if (!escolhido) {
       estado.campo = null;
       informarEstadoCampo(false);
+      diagnosticarCampoAusente();
       agendarPosicao();
       return;
     }
@@ -2819,8 +2897,23 @@
   // Mudanças de configuração feitas nas opções/popup
   // -------------------------------------------------------------------------
 
-  chrome.runtime.onMessage.addListener(function (mensagem) {
+  chrome.runtime.onMessage.addListener(function (mensagem, remetente, responder) {
     if (estado.encerrado || !contextoAtivo()) return;
+    // O popup pergunta à aba ativa, em vez de confiar apenas no último estado
+    // gravado: a resposta sempre reflete o DOM deste instante.
+    if (mensagem && mensagem.tipo === "VERIFICAR_CAMPO") {
+      localizarCampo();
+      var siteAtual = estado.site;
+      var ativo = Boolean(siteAtual) && monitoramentoAtivo();
+      if (typeof responder === "function") {
+        responder({
+          ok: true,
+          site: siteAtual ? siteAtual.nome || "" : "",
+          encontrado: ativo ? Boolean(estado.campo) : null,
+        });
+      }
+      return;
+    }
     if (!mensagem || mensagem.tipo !== "CONFIG_ATUALIZADA" || !mensagem.cache) return;
     // O service worker envia a política logo após sincronizar; a aba aberta
     // aplica na hora, sem esperar o próximo ciclo de armazenamento/alarme.

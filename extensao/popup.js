@@ -165,6 +165,27 @@ async function testarConexao() {
  * monitorada e o campo não foi localizado — páginas fora da política não
  * enviam estado e portanto não mostram nada.
  */
+/**
+ * Pede ao content script da aba o estado do compositor neste instante. Se a
+ * aba não responder (página fora da política, extensão recarregada ou
+ * content script antigo), devolve null para o popup cair no estado gravado.
+ */
+async function perguntarAoContentScript(tabId) {
+  return new Promise(function (resolver) {
+    try {
+      chrome.tabs.sendMessage(tabId, { tipo: "VERIFICAR_CAMPO" }, function (resposta) {
+        if (chrome.runtime.lastError) {
+          resolver(null);
+          return;
+        }
+        resolver(resposta && resposta.ok ? resposta : null);
+      });
+    } catch (erro) {
+      resolver(null);
+    }
+  });
+}
+
 async function carregarCampoDaPagina() {
   const aviso = elementos.avisoCampo;
   if (!aviso || !chrome.tabs || typeof chrome.tabs.query !== "function") return;
@@ -176,7 +197,8 @@ async function carregarCampoDaPagina() {
       return;
     }
     const resposta = await enviar({ tipo: "OBTER_ESTADO_CAMPO", tabId: aba.id });
-    const campo = resposta && resposta.ok ? resposta.campo : null;
+    const aoVivo = await perguntarAoContentScript(aba.id);
+    const campo = aoVivo || (resposta && resposta.ok ? resposta.campo : null);
     // O aviso só aparece quando a IA está monitorada e o compositor realmente
     // não foi localizado. Sem estado (null) a página pode estar fora da
     // política ou o content script ainda estar varrendo: não avisa.
