@@ -152,13 +152,6 @@ def serializar_alerta(alerta: dict) -> dict:
     }
 
 
-def url_do_site(site: dict) -> str:
-    urls = site.get("urls") or []
-    if urls:
-        return urls[0]
-    return site.get("url") or ""
-
-
 def montar_resumo(estado: dict, limiar: int, periodo: int) -> dict:
     """Reproduz os indicadores do painel a partir da única base fictícia."""
     alertas = estado["alertas"]

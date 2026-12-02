@@ -101,6 +101,8 @@
         'div[contenteditable="true"][aria-label*="prompt" i]',
         'div[contenteditable="true"][aria-label]',
         "[contenteditable][data-placeholder]",
+        '[contenteditable="true"]',
+        '[role="textbox"]',
         'div[contenteditable="true"]',
         'textarea[aria-label*="prompt" i]',
         'textarea[placeholder*="Gemini" i]',
@@ -365,11 +367,6 @@
 
   function detectarSite() {
     return siteParaHost(hostNormalizado());
-  }
-
-  function grupoDoSite(host) {
-    var site = siteParaHost(host);
-    return site ? String(site.id || "") : null;
   }
 
   function siteAutorizado() {
@@ -1018,12 +1015,40 @@
     if (emCompositor(elemento)) {
       // Confirma que é uma caixa larga na área visível da conversa, para não
       // confundir um campo pequeno de outra parte da página com o compositor.
-      var medidas = elemento.getBoundingClientRect();
+      // A medida vem do contêiner quando o editor vazio está com 0×0.
+      var medidas = medidasDoCampo(elemento);
       if (medidas.width >= 180 && medidas.top > 0 && medidas.top < window.innerHeight) {
         return true;
       }
     }
     return temBotaoDeEnvioPerto(elemento);
+  }
+
+  /**
+   * Medidas do campo, com a caixa do contêiner como reserva. Editores ricos
+   * vazios (o compositor do Gemini faz isso) podem medir 0×0 enquanto o
+   * tamanho real vem de um ancestral. Sem essa reserva, a posição do aviso e a
+   * escolha entre candidatos usariam um retângulo vazio e o campo perderia
+   * para qualquer outra área editável da página.
+   */
+  function medidasDoCampo(elemento) {
+    var retangulo = elemento.getBoundingClientRect();
+    if (retangulo.width > 0 && retangulo.height > 0) return retangulo;
+    var pai = paiNoDom(elemento);
+    for (var passos = 0; pai && pai.nodeType === 1 && passos < 8; passos++) {
+      var estilo = window.getComputedStyle(pai);
+      if (
+        estilo.display === "none" ||
+        estilo.visibility === "hidden" ||
+        Number(estilo.opacity) === 0
+      ) {
+        break;
+      }
+      var caixa = pai.getBoundingClientRect();
+      if (caixa.width > 0 && caixa.height > 0) return caixa;
+      pai = paiNoDom(pai);
+    }
+    return retangulo;
   }
 
   function elementoVisivel(elemento) {
@@ -1035,21 +1060,21 @@
     var retangulo = elemento.getBoundingClientRect();
     if (retangulo.width >= 40 && retangulo.height >= 12) return true;
     // Editores ricos vazios podem ter altura zero enquanto o placeholder é
-    // desenhado pelo contêiner (o compositor do Gemini faz isso). Nesse caso,
-    // a caixa do compositor em volta decide se o campo está mesmo na tela.
+    // desenhado pelo contêiner (o compositor do Gemini faz isso). Sobe até 8
+    // níveis, mas para no primeiro ancestral escondido: um painel fechado não
+    // pode fazer um campo invisível passar por visível.
     var pai = paiNoDom(elemento);
-    for (var passos = 0; pai && pai.nodeType === 1 && passos < 3; passos++) {
-      var caixa = pai.getBoundingClientRect();
-      if (caixa.width >= 40 && caixa.height >= 12) {
-        var estiloPai = window.getComputedStyle(pai);
-        if (
-          estiloPai.display !== "none" &&
-          estiloPai.visibility !== "hidden" &&
-          Number(estiloPai.opacity) !== 0
-        ) {
-          return true;
-        }
+    for (var passos = 0; pai && pai.nodeType === 1 && passos < 8; passos++) {
+      var estiloPai = window.getComputedStyle(pai);
+      if (
+        estiloPai.display === "none" ||
+        estiloPai.visibility === "hidden" ||
+        Number(estiloPai.opacity) === 0
+      ) {
+        return false;
       }
+      var caixa = pai.getBoundingClientRect();
+      if (caixa.width >= 40 && caixa.height >= 12) return true;
       pai = paiNoDom(pai);
     }
     return false;
@@ -1140,6 +1165,50 @@
     return null;
   }
 
+  /**
+   * Em todo chat o compositor fica no mesmo bloco do botão que envia a
+   * mensagem. Localizar esse botão e subir alguns níveis encontra o editor
+   * mesmo quando o site troca tags, classes e rótulos — e mesmo quando o editor
+   * vazio mede 0×0. É a reserva estrutural para quando o Gemini muda o DOM.
+   */
+  function campoPertoDoEnvio() {
+    var seletores = ((estado.site && estado.site.enviar) || []).concat(ENVIAR_GENERICOS);
+    var botoes = consultarCampos(seletores).filter(botaoDeEnvioVisivel);
+    for (var b = 0; b < botoes.length; b++) {
+      var no = botoes[b];
+      for (var passos = 0; no && no.nodeType === 1 && passos < 8; passos++) {
+        // No body a busca acharia qualquer campo da página, não o compositor.
+        if (no === document.body || no === document.documentElement) break;
+        if (emRegiaoDeDocumento(no)) break;
+        // Copilot e outros chats montam o compositor dentro de Shadow DOM.
+        var raizes = [no];
+        if (no.shadowRoot) raizes.push(no.shadowRoot);
+        for (var r = 0; r < raizes.length; r++) {
+          var editaveis = [];
+          try {
+            editaveis = raizes[r].querySelectorAll(
+              "textarea, [contenteditable]:not([contenteditable='false']), [role='textbox']",
+            );
+          } catch (erro) {
+            editaveis = [];
+          }
+          for (var i = 0; i < editaveis.length; i++) {
+            var candidato = editaveis[i];
+            if (!aceitaDigitacao(candidato)) continue;
+            if (emRegiaoDeDocumento(candidato)) continue;
+            // Quem está no bloco do botão de envio só pode ser o compositor:
+            // aceita mesmo quando o editor ainda está com 0×0 e a região em
+            // volta o classificaria como mensagem.
+            if (!elementoVisivel(candidato) && !elementoVisivel(no)) continue;
+            return candidato;
+          }
+        }
+        no = paiNoDom(no);
+      }
+    }
+    return null;
+  }
+
   function textoDoElemento(elemento) {
     if (!elemento) return "";
     if (elemento.tagName === "TEXTAREA" || elemento.tagName === "INPUT") {
@@ -1166,7 +1235,7 @@
       // Ao anexar imagem, alguns sites criam um campo de legenda no rodapé.
       // Se escolhêssemos só o candidato mais abaixo, o texto do prompt seria
       // ignorado. Preferimos quem já tem texto e, depois, a maior área visível.
-      var retangulo = elemento.getBoundingClientRect();
+      var retangulo = medidasDoCampo(elemento);
       var area = Math.max(0, retangulo.width) * Math.max(0, retangulo.height);
       var temTexto = textoDoElemento(elemento).trim().length > 0;
       // Um campo fora da janela (oculto em outra área da página) não pode
@@ -1241,15 +1310,45 @@
     if (agora - diagnosticoCampoEm < 30000) return;
     diagnosticoCampoEm = agora;
     try {
-      var editaveis = document.querySelectorAll(
-        "textarea, [contenteditable], [role='textbox']",
-      ).length;
+      var editaveis = consultarCampo(
+        "textarea, [contenteditable]:not([contenteditable='false']), [role='textbox']",
+      );
+      // Cada área editável entra no log com o motivo exato da recusa: é o que
+      // permite corrigir o seletor quando o site muda o DOM de novo.
+      var detalhes = editaveis.slice(0, 5).map(function (elemento) {
+        var medidas = elemento.getBoundingClientRect();
+        var motivos = [];
+        if (!aceitaDigitacao(elemento)) motivos.push("não aceita digitação");
+        if (!elementoVisivel(elemento)) motivos.push("invisível");
+        if (emRegiaoDeMensagem(elemento)) motivos.push("região de mensagem");
+        if (emRegiaoDeDocumento(elemento)) motivos.push("região de documento");
+        if (!parecePrompt(elemento)) motivos.push("sem sinal de prompt");
+        var classes =
+          typeof elemento.className === "string"
+            ? elemento.className.trim().split(/\s+/).filter(Boolean).slice(0, 3)
+            : [];
+        return (
+          "<" +
+          String(elemento.tagName || "").toLowerCase() +
+          (elemento.id ? "#" + elemento.id : "") +
+          (classes.length ? "." + classes.join(".") : "") +
+          " " +
+          Math.round(medidas.width) +
+          "×" +
+          Math.round(medidas.height) +
+          "@" +
+          Math.round(medidas.top) +
+          (motivos.length ? " [" + motivos.join(", ") + "]" : " [ok]")
+        );
+      });
       console.info(
         "[Sentinela] compositor não encontrado em " +
           hostNormalizado() +
           " (" +
-          editaveis +
-          " áreas editáveis na página).",
+          editaveis.length +
+          " áreas editáveis: " +
+          (detalhes.join(" | ") || "nenhuma") +
+          ").",
       );
     } catch (erro) {
       /* console indisponível */
@@ -1298,6 +1397,14 @@
       }
     }
 
+    // Reserva estrutural: o editor fica ao lado do botão que envia. Funciona
+    // com qualquer classe/tag e com editor vazio de altura zero.
+    var porBotaoDeEnvio = false;
+    if (!escolhido) {
+      escolhido = campoPertoDoEnvio();
+      porBotaoDeEnvio = Boolean(escolhido);
+    }
+
     // Se o site mudou os seletores, ainda encontra o editor visível pelo
     // próprio papel do elemento — inclusive um rascunho que não está focado.
     if (!escolhido) {
@@ -1308,40 +1415,33 @@
       if (!escolhido) {
         // Sem nenhum sinal de compositor, aceita apenas quando existe uma
         // única área editável na página: aí ela só pode ser o prompt.
+        // Gemini às vezes deixa mais de uma área editável (por exemplo um
+        // rascunho oculto em um menu). Entre os válidos, prefere quem está na
+        // região do compositor e mais abaixo na janela, onde fica o prompt da
+        // conversa.
         var validos = genericos.filter(function (elemento) {
           return elementoVisivel(elemento) && campoValido(elemento);
         });
-        if (validos.length === 1) {
-          escolhido = validos[0];
-        } else if (validos.length > 1) {
-          // Gemini às vezes deixa mais de uma área editável (por exemplo um
-          // rascunho oculto em um menu). Fica com a que está na faixa inferior
-          // da janela, onde fica o compositor da conversa.
-          var naParteDeBaixo = validos.filter(function (elemento) {
-            var retangulo = elemento.getBoundingClientRect();
-            return retangulo.top > window.innerHeight * 0.4;
-          });
-          if (naParteDeBaixo.length === 1) {
-            escolhido = naParteDeBaixo[0];
-          } else if (!escolhido && validos.length) {
-            // Último recurso: o compositor é a área editável mais abaixo na
-            // janela. Só entra quem está na metade inferior da tela.
-            var maisAbaixo = null;
-            validos.forEach(function (elemento) {
-              var retangulo = elemento.getBoundingClientRect();
-              if (retangulo.top <= window.innerHeight * 0.5) return;
-              if (!maisAbaixo || retangulo.top > maisAbaixo.top) {
-                maisAbaixo = { elemento: elemento, top: retangulo.top };
-              }
-            });
-            if (maisAbaixo) escolhido = maisAbaixo.elemento;
+        var melhorPeso = -Infinity;
+        validos.forEach(function (elemento) {
+          var medidas = medidasDoCampo(elemento);
+          var peso =
+            (emCompositor(elemento) ? 1e6 : 0) +
+            (medidas.top > window.innerHeight * 0.4 ? 1e5 : 0) +
+            Math.max(0, medidas.width) * Math.max(0, medidas.height) +
+            medidas.top;
+          if (peso > melhorPeso) {
+            melhorPeso = peso;
+            escolhido = elemento;
           }
-        }
+        });
       }
     }
     if (!escolhido) escolhido = campoAtivo();
 
-    if (escolhido && !campoValido(escolhido)) escolhido = null;
+    // O candidato do botão de envio já foi validado por posição no compositor:
+    // não passa de novo pelo filtro que exige o rótulo/perto do envio.
+    if (!porBotaoDeEnvio && escolhido && !campoValido(escolhido)) escolhido = null;
 
     if (!escolhido) {
       estado.campo = null;
@@ -1426,20 +1526,6 @@
     estado.analisando = true;
     clearTimeout(estado.timer);
     estado.timer = setTimeout(analisar, typeof atraso === "number" ? atraso : DEBOUNCE);
-  }
-
-  function esquecerConteudoAtual() {
-    estado.textoAnalisado = "";
-    estado.analise = { nivel: "baixo", deteccoes: [], totalOcorrencias: 0 };
-    estado.anexos = [];
-    estado.colagem = null;
-    estado.colagemEm = null;
-    estado.promptVazioEm = 0;
-    estado.snapshotPendente = null;
-    estado.bannerOculto = false;
-    estado.assinaturaBanner = "";
-    if (estado.modalAberto) fecharModal();
-    esconderInterface();
   }
 
   /**

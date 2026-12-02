@@ -1556,12 +1556,3 @@ def trocar_senha_admin(admin_id: int, senha: str) -> int:
     finally:
         conexao_aberta.close()
 
-
-def total_admins() -> int:
-    conexao_aberta = conectar()
-    try:
-        return conexao_aberta.execute(
-            "SELECT COUNT(*) AS total FROM usuarios_admin"
-        ).fetchone()["total"]
-    finally:
-        conexao_aberta.close()

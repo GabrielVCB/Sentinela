@@ -6,7 +6,9 @@
 
 **Detecção local de dados sensíveis antes do envio a ferramentas de IA públicas**
 
-Versão do servidor **5.0.0** · Extensão **5.0.0** para Chrome e Edge (Manifest V3) · Flask · PostgreSQL
+Desenvolvido por **Gabriel Vera Cruz de Brito**
+
+Versão do servidor **5.0.5** · Extensão **5.0.5** para Chrome e Edge (Manifest V3) · Flask · PostgreSQL
 
 [Baixar a extensão](./public/sentinela-extensao.zip)
 
@@ -16,7 +18,7 @@ Versão do servidor **5.0.0** · Extensão **5.0.0** para Chrome e Edge (Manifes
 
 ## Sobre o projeto
 
-Sentinela é um projeto de portfólio formado por três peças que trabalham juntas: uma extensão de navegador que analisa o conteúdo digitado em chats de IA, um servidor Flask que distribui a matriz de regras e recebe os alertas, e um painel administrativo que audita e agrega esses registros.
+Sentinela é um projeto de portfólio formado por três peças que trabalham juntas: uma extensão de navegador que analisa o conteúdo digitado em chats de IA, um servidor Flask que distribui a matriz de regras e recebe os alertas, e um painel administrativo que audita e agrega esses registros. O painel traz ainda uma demonstração fictícia em `/demo/`, com dados próprios em memória, que não lê nem grava no banco real.
 
 A análise acontece inteiramente no navegador. O servidor recebe apenas metadados do alerta — site, departamento, colaborador, nível de risco, tipos detectados, origem e decisão. O texto, a imagem e o PDF analisados nunca são transmitidos nem armazenados.
 
@@ -45,6 +47,7 @@ flowchart LR
 | Componente | Responsabilidade | Código |
 | --- | --- | --- |
 | Content script | Lê o campo de texto, chama o motor de detecção, exibe o aviso e intercepta o envio | `extensao/content.js` |
+| Popup | Resume monitoramento, conexão, departamento, colaborador e regras ativas; testa a conexão e avisa quando o compositor não foi encontrado | `extensao/popup.js` |
 | Service worker | Sincroniza configuração, mantém a fila de alertas e fala com o servidor | `extensao/background.js` |
 | Documento offscreen | Executa Tesseract.js (OCR) e pdf.js fora da página, ambos empacotados | `extensao/offscreen.js` |
 | Opções | Código de conexão, departamento, colaborador e teste de conexão | `extensao/options.js` |
@@ -120,7 +123,7 @@ A matriz inicial tem 44 regras, distribuídas em sete categorias de informação
 | Credenciais e acessos (`credenciais`) | 9 |
 | Código e infraestrutura (`infraestrutura`) | 6 |
 
-Na matriz inicial, 35 regras usam palavras-chave e 9 usam expressões regulares; 25 são de risco alto, 13 médio e 6 baixo. A categoria descreve a natureza do dado e serve para organizar o painel e os relatórios — ela não restringe onde a regra é aplicada.
+Na matriz inicial, 35 regras usam palavras-chave e 9 usam expressões regulares; 27 são de risco alto, 12 médio e 5 baixo. A categoria descreve a natureza do dado e serve para organizar o painel e os relatórios — ela não restringe onde a regra é aplicada.
 
 As regras são **globais**: valem para todos os colaboradores, qualquer que seja o departamento. O vínculo com área é opcional (`area_id` anulável, com `ON DELETE SET NULL`) e existe apenas para a leitura ilustrativa da matriz na landing. O arquivo `servidor/dados/regras.json` mantém seis áreas de exemplo — RH, Financeiro, TI, Segurança da Informação, Jurídico e Projetos e Estratégias — sem que isso condicione a detecção.
 
@@ -139,7 +142,7 @@ O comportamento na interface segue o nível:
 
 Enquanto um print ou PDF ainda está sendo lido, o envio fica retido até a extração terminar. Com o monitoramento desligado no painel, a extensão não analisa, não avisa e não intercepta.
 
-Os testes cobrem o motor com 44 casos positivos e 44 negativos (`tests/precisao_regras.test.mjs`) e a integridade da matriz em Python (`tests/`), executados no CI em push para a `main` e em pull requests.
+Os testes cobrem o motor com 44 casos positivos e 44 negativos, um par por regra (`tests/precisao_regras.test.mjs`), casos adicionais de precisão e normalização (`tests/detectores.test.mjs` e `tests/revisao2.test.mjs`) e a integridade da matriz, do catálogo público e do catálogo de sites em Python (`tests/test_regras.py` e `tests/test_sites.py`): são 32 testes em Node e 10 em Python, executados no CI em push para a `main` e em pull requests.
 
 ## Funcionamento da extensão
 
@@ -151,7 +154,18 @@ Os testes cobrem o motor com 44 casos positivos e 44 negativos (`tests/precisao_
 
 O aviso é renderizado em Shadow DOM, então o CSS da página não interfere nele. A extensão também se reinjeta em abas já abertas quando a política muda, e uma instância órfã (após atualização da extensão) é substituída em vez de deixar a aba sem proteção.
 
-Nas **Opções** o colaborador informa o código de conexão, o departamento (escolhido na lista devolvida pelo servidor) e o identificador do colaborador, e usa **Testar conexão**. O departamento é guardado também pelo `id`, então renomear uma área no painel não desvincula quem já estava configurado. Os domínios de IAs adicionadas no painel são autorizados na mesma gravação, via permissões opcionais de host.
+O **popup** mostra o estado resumido da extensão (monitoramento, situação da conexão, departamento, colaborador, regras ativas e última sincronização), permite **Testar conexão** e abre as Opções. Ele também consulta a aba ativa e exibe um aviso quando a página é uma IA monitorada mas o campo de composição não foi identificado.
+
+### Localização do compositor (5.0.5)
+
+Cada site de IA declara seus próprios seletores de campo e de botão de envio (`SITES`, em `extensao/content.js`, espelhado em `servidor/dados/sites.json`). Como esses DOMs mudam com frequência, a versão **5.0.5** tornou a localização do compositor tolerante a falhas:
+
+- A visibilidade é medida subindo até oito ancestrais, e o primeiro ancestral oculto invalida o candidato — evita aceitar um editor com `0×0` dentro de um contêiner recolhido.
+- Quando nenhum seletor serve, uma reserva estrutural procura o botão de envio visível e sobe pelos ancestrais dele em busca do campo, inclusive dentro de Shadow DOM.
+- Se ainda assim houver mais de um candidato, a escolha usa pontuação (sinais de prompt, posição, visibilidade e tamanho) em vez de casos fixos.
+- Com o campo ausente, o console registra `[Sentinela] compositor não encontrado …` com a lista de áreas editáveis e o motivo de cada descarte, o que permite corrigir o seletor sem adivinhar.
+
+Nas **Opções** o colaborador informa o código de conexão, o departamento (escolhido na lista devolvida pelo servidor) e o identificador do colaborador — os três obrigatórios para sincronizar — e usa **Testar conexão**. O departamento é guardado também pelo `id`, então renomear uma área no painel não desvincula quem já estava configurado. Os domínios de IAs adicionadas no painel são autorizados na mesma gravação, via permissões opcionais de host.
 
 ## Comunicação e sincronização
 

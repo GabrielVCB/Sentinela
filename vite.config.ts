@@ -6,6 +6,12 @@ import { defineConfig } from "vite";
 import { painelPreviewPlugin } from "./scripts/painel-preview-plugin";
 
 const portaPainelPreview = process.env.SENTINELA_PREVIEW_PANEL_PORT || "5001";
+// Hosts da prévia remota (o Vite só amplia server.allowedHosts quando ele já é
+// um array no config). Vem do ambiente para nenhum hostname entrar no repositório.
+const hostsDaPrevia = (process.env.__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS || "")
+  .split(",")
+  .map((host) => host.trim())
+  .filter(Boolean);
 const destinosPainel = [
   "/painel",
   "/login",
@@ -93,6 +99,7 @@ export default defineConfig({
     // Bind to all interfaces so the browser runtime's server-ready event fires.
     host: true,
     port: 5173,
+    ...(hostsDaPrevia.length ? { allowedHosts: hostsDaPrevia } : {}),
     // O painel Flask roda ao lado do Vite no preview. O proxy mantém o mesmo
     // host (localhost:5173), então sessão, cookies e redirecionamentos do
     // painel continuam funcionando como no servidor publicado.

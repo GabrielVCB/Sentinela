@@ -144,18 +144,6 @@
     return temLetra && temNumero && simbolos >= 10;
   }
 
-  function contarOcorrencias(texto, regex) {
-    var total = 0;
-    var flags = regex.flags.indexOf("g") >= 0 ? regex.flags : regex.flags + "g";
-    var seguro = new RegExp(regex.source, flags);
-    var achado;
-    while ((achado = seguro.exec(texto)) !== null && total < 50) {
-      total += 1;
-      if (achado.index === seguro.lastIndex) seguro.lastIndex += 1;
-    }
-    return total;
-  }
-
   // -------------------------------------------------------------------------
   // Refinamento contextual determinístico
   // -------------------------------------------------------------------------
@@ -962,15 +950,6 @@
    * encontrado passa pelo mesmo validador usado nos detectores embutidos.
    */
   var VALIDADORES_POR_REGRA = { cpf: validarCPF, cnpj: validarCNPJ };
-
-  function contarOcorrenciasValidadas(texto, regex, validador) {
-    var encontrados = String(texto).match(regex) || [];
-    var validos = 0;
-    for (var i = 0; i < encontrados.length; i++) {
-      if (validador(encontrados[i])) validos += 1;
-    }
-    return validos;
-  }
 
   /** Aplica uma regra editável (regex ou palavra-chave). */
   function aplicarRegra(regra, texto) {

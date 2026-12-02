@@ -396,7 +396,7 @@ export default function Landing() {
       <header className="sticky top-0 z-40 border-b border-border bg-background/90 backdrop-blur-md">
         <div className={`${CONTEUDO} flex items-center justify-between gap-6 py-4`}>
           <Link to="/" className="flex items-center gap-2.5" aria-label="Sentinela, página inicial">
-            <img src="/sentinela-logo.svg?v=5.0.0" alt="" aria-hidden="true" className="h-10 w-10 shrink-0 object-contain" />
+            <img src="/sentinela-logo.svg?v=5.0.5" alt="" aria-hidden="true" className="h-10 w-10 shrink-0 object-contain" />
             <span className="flex flex-col">
               <span className="font-serif text-2xl leading-none tracking-tight">Sentinela</span>
               <span className="rotulo mt-1 leading-none">governança de ia</span>
@@ -931,7 +931,7 @@ export default function Landing() {
           <div>
             <Link to="/" className="flex items-center gap-2">
               <img
-                src="/sentinela-logo.svg?v=5.0.0"
+                src="/sentinela-logo.svg?v=5.0.5"
                 alt=""
                 aria-hidden="true"
                 className="h-7 w-7 shrink-0 object-contain"

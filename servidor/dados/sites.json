@@ -32,6 +32,8 @@
         "[contenteditable='plaintext-only']",
         "div[contenteditable=\"true\"][role=\"textbox\"]",
         "div[contenteditable=\"true\"][aria-label]",
+        "[contenteditable=\"true\"]",
+        "[role=\"textbox\"]",
         "div[contenteditable=\"true\"]",
         "textarea[aria-label*=\"prompt\" i]",
         "textarea[placeholder*=\"Gemini\" i]",
