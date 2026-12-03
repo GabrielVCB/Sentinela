@@ -548,3 +548,42 @@ test("Apagar a imagem e anexar a mesma de novo faz a análise voltar", async () 
   );
   assert.equal(eventos.extracoes, 2, "reanexar o mesmo arquivo pede nova análise");
 });
+
+// Estrutura do compositor do Claude: o editor (ProseMirror) fica dentro de um
+// wrapper e os chips de anexo ficam no fieldset, fora desse wrapper.
+const HTML_CLAUDE_ANEXOS = `
+  <fieldset data-largura="820" data-altura="200">
+    <div id="anexos-claude" data-largura="780" data-altura="60"></div>
+    <div data-largura="780" data-altura="80">
+      <div class="ProseMirror" contenteditable="true" role="textbox"
+           aria-label="Write your prompt to Claude"
+           data-largura="780" data-altura="60"></div>
+    </div>
+    <input id="anexo-claude" type="file" />
+    <button aria-label="Send Message" data-largura="40" data-altura="40"></button>
+  </fieldset>`;
+
+test("Claude: anexo no fieldset continua analisado depois de a ferramenta esvaziar o input", async () => {
+  const { win, doc } = montarJanela("claude.ai", HTML_CLAUDE_ANEXOS);
+  await esperar(200);
+
+  const entrada = doc.getElementById("anexo-claude");
+  escolher(win, entrada, [arquivo(win, "ficha.pdf", "application/pdf")]);
+  // O Claude lê o arquivo e esvazia o input antes de desenhar o chip.
+  Object.defineProperty(entrada, "files", { value: [], configurable: true });
+
+  await ate(() => banner(doc).includes("Risco Alto"), "o PDF deveria ser analisado");
+
+  const chip = doc.createElement("div");
+  chip.className = "file-chip";
+  chip.dataset.largura = "140";
+  chip.dataset.altura = "32";
+  chip.textContent = "ficha.pdf";
+  doc.getElementById("anexos-claude").appendChild(chip);
+
+  // Duas leituras do vigia: o chip fora do pai direto do editor precisa ser
+  // reconhecido como o anexo que já estava analisado, não como ausência.
+  await esperar(1600);
+  assert.match(banner(doc), /PDF/, "o anexo do compositor não pode sumir do aviso");
+  assert.match(banner(doc), /Risco Alto/, "a análise do anexo precisa continuar valendo");
+});

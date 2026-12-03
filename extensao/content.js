@@ -325,6 +325,9 @@
     anexosPendentesDesde: 0,
     anexoNaoVerificado: false,
     ultimaVarreduraAnexos: 0,
+    // Leituras seguidas do compositor sem nenhum anexo. Uma leitura de uma
+    // região não reconhecida não basta para derrubar um anexo recém-anexado.
+    leiturasSemAnexo: 0,
     raizesDeCaptura: [],
     entradasDeCaptura: null,
     diagnosticoAnexos: [],
@@ -491,6 +494,33 @@
     return texto.indexOf("context invalidated") >= 0 || texto.indexOf("message port closed") >= 0;
   }
 
+  /**
+   * URL de um recurso da extensão. Depois de a extensão ser recarregada, o
+   * script antigo continua na página mas `getURL` lança "Extension context
+   * invalidated" — e isso interrompia a montagem do aviso no meio.
+   */
+  function urlDaExtensao(caminho) {
+    if (!contextoAtivo()) return "";
+    try {
+      return chrome.runtime.getURL(caminho);
+    } catch (erro) {
+      return "";
+    }
+  }
+
+  /** `chrome.storage.local.get` sem estourar em um contexto já invalidado. */
+  function lerArmazenamento(chaves, aoLer) {
+    if (!contextoAtivo()) return;
+    try {
+      chrome.storage.local.get(chaves, function (dados) {
+        if (chrome.runtime.lastError) return;
+        aoLer(dados || {});
+      });
+    } catch (erro) {
+      /* extensão recarregada: o service worker reinjeta o script na aba */
+    }
+  }
+
   function configuracaoLocal(valor) {
     var copia = Object.assign({}, valor || {});
     // A política de monitoramento agora é global, definida no painel.
@@ -543,7 +573,7 @@
     if (antigo) antigo.remove();
 
     iniciarAtualizacaoAoVivo();
-    chrome.storage.local.get(
+    lerArmazenamento(
       [
         "configuracao",
         "cacheConfig",
@@ -752,9 +782,33 @@
    * formulário mais próximo. É essa região que permite afirmar "não há mais
    * anexo aqui" sem olhar a página inteira.
    */
-  function regiaoDoCompositor() {
+  /**
+   * Formulário ou fieldset que envolve o editor — o contêiner onde a ferramenta
+   * desenha a faixa de anexos. Sobe pelo DOM inclusive através de Shadow DOM
+   * (`closest` pararia na fronteira da raiz sombra).
+   */
+  function ancestralDeComposicao(campo) {
+    var no = campo;
+    for (var passos = 0; no && no.nodeType === 1 && passos < 12; passos++) {
+      var etiqueta = String(no.tagName || "").toUpperCase();
+      if (etiqueta === "FORM" || etiqueta === "FIELDSET") return no;
+      no = paiNoDom(no);
+    }
+    return null;
+  }
+
+  /**
+   * Região do compositor e se ela é confiável para afirmar "não há anexo".
+   *
+   * `confiavel` é verdadeiro quando a região veio de um contêiner de composição
+   * conhecido ou do formulário/fieldset do editor. No Claude o editor é o
+   * `ProseMirror` e os chips ficam no `fieldset`, fora do pai direto dele: usar
+   * só o pai próximo deixava o anexo invisível e a análise era descartada no
+   * segundo seguinte.
+   */
+  function regiaoDoCompositorDetalhada() {
     var campo = estado.campo;
-    if (!campo) return null;
+    if (!campo) return { regiao: null, confiavel: false };
     var no = campo;
     var encontrada = null;
     for (var passos = 0; no && no.nodeType === 1 && passos < 8; passos++) {
@@ -772,11 +826,25 @@
     }
     // A região mais externa é a que contém o editor E os chips de anexo. No
     // Gemini, o ancestral mais interno (rich-textarea) deixaria o chip de fora.
-    if (encontrada) return encontrada;
-    var formulario = typeof campo.closest === "function" ? campo.closest("form") : null;
-    if (formulario) return formulario;
+    if (encontrada) return { regiao: encontrada, confiavel: true };
+    var formulario = ancestralDeComposicao(campo);
+    if (formulario) return { regiao: formulario, confiavel: true };
+    // Sem contêiner conhecido, sobe um nível além do pai para alcançar a faixa
+    // de anexos — mas nunca até a conversa inteira (anexo de mensagem antiga).
     var pai = paiNoDom(campo);
-    return pai && pai.nodeType === 1 ? pai : null;
+    var acima = pai ? paiNoDom(pai) : null;
+    var regiao =
+      acima && acima.nodeType === 1 && !/^(BODY|HTML|MAIN)$/i.test(String(acima.tagName || ""))
+        ? acima
+        : pai;
+    return {
+      regiao: regiao && regiao.nodeType === 1 ? regiao : null,
+      confiavel: false,
+    };
+  }
+
+  function regiaoDoCompositor() {
+    return regiaoDoCompositorDetalhada().regiao;
   }
 
   var NOME_DE_ARQUIVO =
@@ -847,9 +915,14 @@
    * compositor está vazio.
    */
   function inspecionarAnexosVisiveis() {
-    if (!estado.campo) return { estado: "?", motivo: "sem campo", itens: [] };
-    var regiao = regiaoDoCompositor();
-    if (!regiao) return { estado: "?", motivo: "sem região", itens: [] };
+    if (!estado.campo) {
+      return { estado: "?", motivo: "sem campo", itens: [], confiavel: false };
+    }
+    var detalheDaRegiao = regiaoDoCompositorDetalhada();
+    var regiao = detalheDaRegiao.regiao;
+    if (!regiao) {
+      return { estado: "?", motivo: "sem região", itens: [], confiavel: false };
+    }
 
     try {
       var itens = [];
@@ -897,6 +970,8 @@
         var chip = chips[c];
         if (chip === estado.campo || estado.campo.contains(chip)) continue;
         if (!elementoVisivel(chip)) continue;
+        // Anexo citado em uma mensagem da conversa não está no prompt.
+        if (emRegiaoDeMensagem(chip)) continue;
         var rotulo =
           nomeDeArquivoVisivel(chip.getAttribute("title")) ||
           nomeDeArquivoVisivel(chip.getAttribute("aria-label")) ||
@@ -922,6 +997,7 @@
       for (var m = 0; m < miniaturas.length; m++) {
         var imagem = miniaturas[m];
         if (estado.campo.contains(imagem)) continue;
+        if (emRegiaoDeMensagem(imagem)) continue;
         var medidas = imagem.getBoundingClientRect();
         if (medidas.width < 24 || medidas.height < 24) continue;
         aceitar(imagem, {
@@ -941,6 +1017,7 @@
       for (var t = 0; t < rotulados.length && t < 300; t++) {
         var no = rotulados[t];
         if (no === estado.campo || estado.campo.contains(no) || no.isContentEditable) continue;
+        if (emRegiaoDeMensagem(no)) continue;
         var nomeNo =
           nomeDeArquivoVisivel(no.getAttribute("title")) ||
           nomeDeArquivoVisivel(no.getAttribute("aria-label"));
@@ -1005,10 +1082,22 @@
         if (!presentes[chave]) delete estado.arquivosEscolhidos[chave];
       });
 
-      if (itens.length) return { estado: "sim", motivo: "anexo no compositor", itens: itens };
-      return { estado: "nao", motivo: "compositor sem anexo", itens: [] };
+      if (itens.length) {
+        return {
+          estado: "sim",
+          motivo: "anexo no compositor",
+          itens: itens,
+          confiavel: detalheDaRegiao.confiavel,
+        };
+      }
+      return {
+        estado: "nao",
+        motivo: "compositor sem anexo",
+        itens: [],
+        confiavel: detalheDaRegiao.confiavel,
+      };
     } catch (erro) {
-      return { estado: "?", motivo: "falha ao inspecionar", itens: [] };
+      return { estado: "?", motivo: "falha ao inspecionar", itens: [], confiavel: false };
     }
   }
 
@@ -1187,6 +1276,14 @@
     var inspecao = inspecionarAnexosVisiveis();
     if (inspecao.estado === "?") return;
 
+    // Uma leitura de uma região não reconhecida não prova ausência. Só a
+    // segunda leitura seguida derruba um anexo que ainda não foi desenhado na
+    // tela; antes, um chip fora da região apagava a análise recém-feita.
+    if (inspecao.estado === "nao") estado.leiturasSemAnexo += 1;
+    else estado.leiturasSemAnexo = 0;
+    var ausenciaConfirmada =
+      Boolean(inspecao.confiavel) || estado.leiturasSemAnexo >= 2;
+
     if (inspecao.estado === "nao") {
       // Compositor sem nada anexado. Anexo que já foi desenhado saiu do
       // prompt agora; anexo que nunca apareceu na tela (a ferramenta pode não
@@ -1204,7 +1301,7 @@
         // ele continua anexado. Colagem/print não passam pelo input.
         var doInput = anexo.via === "arquivo" || anexo.via === "input";
         var aindaNoInput = doInput && nosInputs[anexo.chaveOrigem];
-        if (naTelaAntes || (doInput && !aindaNoInput)) {
+        if (naTelaAntes || (doInput && !aindaNoInput && ausenciaConfirmada)) {
           soltarAnexo(anexo);
           registrarDiagnostico("removido", { motivo: inspecao.motivo, tipo: anexo.tipo });
           return false;
@@ -1229,6 +1326,14 @@
   }
 
   function vigiarTexto() {
+    // Extensão recarregada/atualizada com a aba aberta: o script fica órfão e
+    // qualquer chamada a chrome.* lança "Extension context invalidated". Em
+    // vez de repetir o erro a cada segundo, encerra e libera a aba para a
+    // injeção nova assumir.
+    if (!contextoAtivo()) {
+      encerrarPorAtualizacao();
+      return;
+    }
     if (!estado.campo || !monitoramentoAtivo()) return;
     sincronizarAnexosComCompositor();
     if (estado.timer) return; // já existe uma análise agendada
@@ -2473,6 +2578,12 @@
 
   function renderizarBanner() {
     if (estado.encerrado) return;
+    // Contexto invalidado: montar o aviso chamaria chrome.runtime.getURL e
+    // lançaria um erro não tratado no meio da lista de anexos.
+    if (!contextoAtivo()) {
+      encerrarPorAtualizacao();
+      return;
+    }
     if (!estado.raizBanner) return;
 
     if (!deveMostrarBanner()) {
@@ -2537,7 +2648,8 @@
     nivel.className = "nivel";
     var marca = document.createElement("img");
     marca.className = "marca-aviso";
-    marca.src = chrome.runtime.getURL("sentinela-logo.svg");
+    var enderecoDaMarca = urlDaExtensao("sentinela-logo.svg");
+    if (enderecoDaMarca) marca.src = enderecoDaMarca;
     marca.alt = "";
     marca.setAttribute("aria-hidden", "true");
     nivel.appendChild(marca);

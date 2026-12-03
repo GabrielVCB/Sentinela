@@ -1273,6 +1273,9 @@ chrome.runtime.onInstalled.addListener(async function () {
   await obterDispositivoId();
   // Remove o "…"/"!" que versões anteriores deixavam sobre o ícone.
   limparDistintivo();
+  // Abas abertas ficaram com o content script órfão: reinjeta antes de
+  // qualquer sincronização, para o monitoramento voltar sem recarregar a página.
+  void reinjetarAoAcordar();
   // Uma atualização começa sem andamento herdado: se a versão anterior ficou
   // com "sincronizando" gravado, a tela abriria girando sem motivo. O estado
   // volta a ser definido no primeiro clique em Salvar.
@@ -1313,3 +1316,41 @@ chrome.storage.onChanged.addListener(function (mudancas, area) {
   // duplicava a chamada e podia gravar "ok" antes do andamento começar.
   void garantirAlarmeSync();
 });
+
+// ---------------------------------------------------------------------------
+// Recuperação de abas com content script órfão
+// ---------------------------------------------------------------------------
+
+// Depois de a extensão ser atualizada ou recarregada, o content script que já
+// estava na aba perde o contato com a extensão — o navegador passa a responder
+// "Extension context invalidated" e nada mais é analisado até a página ser
+// recarregada. Reinjetar devolve o monitoramento na hora: o guard do content
+// script troca a instância morta e não duplica a que continua viva.
+let ultimaReinjecao = 0;
+
+async function reinjetarAoAcordar() {
+  try {
+    const agora = Date.now();
+    if (agora - ultimaReinjecao < 30000) return;
+    ultimaReinjecao = agora;
+    // O service worker pode reiniciar várias vezes por minuto; a marca na
+    // sessão evita reinjetar em cada despertar.
+    if (chrome.storage && chrome.storage.session) {
+      const dados = await chrome.storage.session.get("reinjecaoEm");
+      const anterior = Number(dados && dados.reinjecaoEm) || 0;
+      if (anterior && agora - anterior < 30000) return;
+      await chrome.storage.session.set({ reinjecaoEm: agora });
+    }
+    const cache = await lerArmazenado(CHAVES.cache, null);
+    await injetarNasAbasAbertas(
+      cache && Array.isArray(cache.sites) ? cache.sites : [],
+      cache && Array.isArray(cache.sitesAtivos) ? cache.sitesAtivos : null,
+    );
+  } catch (erro) {
+    /* sem abas acessíveis neste momento */
+  }
+}
+
+// Roda a cada despertar do service worker, inclusive logo após uma recarga da
+// extensão (que pode não disparar onInstalled).
+void reinjetarAoAcordar();
