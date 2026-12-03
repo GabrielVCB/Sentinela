@@ -389,3 +389,85 @@ test("Dois anexos diferentes somam detecções sem perder o primeiro", async () 
   assert.match(banner(doc), /Imagem/);
   assert.match(banner(doc), /PDF/);
 });
+
+const HTML_CHATGPT_ANEXOS = `
+  <form data-largura="820" data-altura="140">
+    <div id="prompt-textarea" contenteditable="true" role="textbox"
+         data-largura="780" data-altura="60"></div>
+    <div id="chips" data-largura="780" data-altura="40"></div>
+    <input id="anexo-chatgpt" type="file" />
+    <button data-testid="send-button" data-largura="40" data-altura="40">Enviar</button>
+  </form>`;
+
+/** Chip do anexo como as ferramentas desenham: nome do arquivo visível. */
+function desenharChip(doc, nome) {
+  const chip = doc.createElement("div");
+  chip.className = "file-chip";
+  chip.dataset.largura = "140";
+  chip.dataset.altura = "32";
+  const rotulo = doc.createElement("span");
+  rotulo.textContent = nome;
+  chip.appendChild(rotulo);
+  doc.getElementById("chips").appendChild(chip);
+  return chip;
+}
+
+test("Trocar um anexo por outro sem esvaziar o compositor descarta o risco antigo", async () => {
+  const { win, doc } = montarJanela("chatgpt.com", HTML_CHATGPT_ANEXOS, {
+    respostas: (anexo) =>
+      anexo.tipo === "pdf"
+        ? { ok: true, texto: "Token sk-proj-8fJ2kLm9Qr4Tz7Xb1Nc6Vd3" }
+        : { ok: true, texto: TEXTO_CPF },
+  });
+  await esperar(150);
+
+  const entrada = doc.getElementById("anexo-chatgpt");
+  escolher(win, entrada, [arquivo(win, "print.png", "image/png")]);
+  const chipAntigo = desenharChip(doc, "print.png");
+
+  await ate(() => banner(doc).includes("Risco Alto"), "a imagem deveria gerar risco");
+  assert.match(banner(doc), /CPF/);
+  assert.match(banner(doc), /Imagem/);
+
+  // O anexo antigo precisa ter idade para não ser confundido com o recém
+  // escolhido (o chip do novo pode aparecer depois do File).
+  await esperar(3200);
+
+  // O colaborador apaga a imagem e anexa o PDF no lugar. O compositor nunca
+  // fica vazio: só a troca do item visível sinaliza a remoção.
+  chipAntigo.remove();
+  desenharChip(doc, "tokens.pdf");
+  escolher(win, entrada, [arquivo(win, "tokens.pdf", "application/pdf")]);
+
+  await ate(
+    () => banner(doc).includes("PDF") && !banner(doc).includes("Imagem"),
+    "o anexo apagado não pode continuar no aviso depois da troca",
+    6000,
+  );
+  assert.doesNotMatch(banner(doc), /CPF/, "as detecções do anexo apagado não podem voltar");
+  assert.match(banner(doc), /Token ou chave de API/);
+});
+
+test("Anexo apagado não é recapturado pelo input que ainda guarda o arquivo", async () => {
+  const { win, doc } = montarJanela("chatgpt.com", HTML_CHATGPT_ANEXOS);
+  await esperar(150);
+
+  const entrada = doc.getElementById("anexo-chatgpt");
+  escolher(win, entrada, [arquivo(win, "ficha.pdf", "application/pdf")]);
+  const chip = desenharChip(doc, "ficha.pdf");
+
+  await ate(() => banner(doc).includes("Risco Alto"), "o PDF deveria gerar risco");
+  await esperar(1200);
+
+  // Muitas ferramentas não limpam o input ao remover o chip: o File continua
+  // ali e a varredura automática não pode trazê-lo de volta.
+  chip.remove();
+  await ate(
+    () => !banner(doc).includes("PDF"),
+    "o anexo removido não pode ficar no aviso",
+    6000,
+  );
+  await esperar(2500);
+  assert.doesNotMatch(banner(doc), /PDF/, "o File retido no input não pode ressuscitar o anexo");
+  assert.doesNotMatch(banner(doc), /Risco Alto/);
+});

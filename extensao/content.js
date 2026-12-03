@@ -316,6 +316,10 @@
     colagem: null,
     colagemEm: null,
     anexos: [],
+    // Chaves de anexos que saíram do compositor. A ferramenta às vezes mantém
+    // o File no input depois da remoção; a varredura automática não pode
+    // ressuscitar o que o colaborador apagou.
+    anexosDescartados: {},
     // Anexo visível no compositor que ainda não teve os bytes capturados.
     anexosPendentesDesde: 0,
     // Última vez que um anexo foi visto desenhado no compositor.
@@ -782,67 +786,350 @@
     /^[^\s/\\]{1,80}\.(pdf|png|jpe?g|webp|gif|bmp|heic|heif|tiff?|docx?|xlsx?|pptx?|csv|txt|md|json|zip|rar|7z)$/i;
   var EXTENSOES_IMAGEM = /\.(png|jpe?g|webp|gif|bmp|heic|heif|tiff?)$/i;
 
+  /** Nome de arquivo mostrado no compositor, quando o texto é mesmo um nome. */
+  function nomeDeArquivoVisivel(texto) {
+    var limpo = String(texto || "")
+      .trim()
+      .replace(/\s+/g, " ");
+    if (!limpo || limpo.length > 80) return "";
+    return NOME_DE_ARQUIVO.test(limpo) ? limpo : "";
+  }
+
   /**
-   * Inspeciona o compositor atrás de um anexo desenhado. Cada ferramenta usa
-   * um rastro diferente: miniatura (blob:/data:), chip com o nome do arquivo,
-   * o próprio input ainda com o File. Devolve "sim", "nao" ou "?".
+   * Inspeciona o compositor atrás dos anexos desenhados e devolve os itens
+   * visíveis, não só "tem/não tem". Cada ferramenta usa um rastro diferente:
+   * miniatura (blob:/data:), chip com o nome do arquivo, o próprio input ainda
+   * com o File. É a lista de itens que permite saber QUAL anexo saiu quando o
+   * colaborador troca um pelo outro sem o compositor ficar vazio no meio.
    *
    * O "?" existe porque uma leitura vazia não prova ausência: o DOM pode ter
    * sido recriado no meio da leitura, ou o anexo pode estar em outro contêiner.
-   * Apenas "nao" autoriza esquecer um anexo já analisado.
+   * Apenas "nao" autoriza esquecer todos os anexos de uma vez.
    */
   function inspecionarAnexosVisiveis() {
-    if (!estado.campo) return { estado: "?", motivo: "sem campo" };
+    if (!estado.campo) return { estado: "?", motivo: "sem campo", itens: [] };
     var regiao = regiaoDoCompositor();
-    if (!regiao) return { estado: "?", motivo: "sem região" };
+    if (!regiao) return { estado: "?", motivo: "sem região", itens: [] };
 
     try {
+      var itens = [];
+      // Um chip costuma envolver a própria miniatura e o nome: contar o
+      // ancestral primeiro evita o mesmo anexo aparecer duas vezes.
+      var aceitos = [];
+      function coberto(elemento) {
+        for (var i = 0; i < aceitos.length; i++) {
+          if (aceitos[i] === elemento || aceitos[i].contains(elemento)) return true;
+        }
+        return false;
+      }
+      function aceitar(elemento, item) {
+        if (coberto(elemento)) return false;
+        aceitos.push(elemento);
+        itens.push(item);
+        return true;
+      }
+      function tipoPeloNome(nome) {
+        if (EXTENSOES_IMAGEM.test(nome)) return "imagem";
+        if (/\.pdf$/i.test(nome)) return "pdf";
+        return "";
+      }
+
+      // 1. O File que o input ainda guarda é a identidade mais fiel.
       var entradas = regiao.querySelectorAll('input[type="file"]');
       for (var i = 0; i < entradas.length; i++) {
-        if (entradas[i].files && entradas[i].files.length) {
-          return { estado: "sim", motivo: "input com arquivo" };
+        var arquivos = entradas[i].files;
+        if (!arquivos || !arquivos.length) continue;
+        for (var a = 0; a < arquivos.length && a < MAXIMO_ANEXOS; a++) {
+          var arquivo = arquivos[a];
+          var chaveDoArquivo =
+            "arquivo:" + arquivo.name + ":" + arquivo.size + ":" + arquivo.lastModified;
+          // A ferramenta pode reter o File no input depois da remoção: ele não
+          // é um anexo visível para efeito de aviso nem de nova captura.
+          if (anexoDescartado(chaveDoArquivo)) continue;
+          itens.push({
+            chave: chaveDoArquivo,
+            nome: String(arquivo.name || ""),
+            tipo: classificarArquivo(arquivo) || "",
+            // O input é o mecanismo de captura, não a interface: o que o
+            // colaborador vê (miniatura/chip/nome) é que confirma o anexo.
+            interface: false,
+          });
         }
       }
 
+      // 2. Miniaturas: a URL do blob identifica o anexo que já foi lido dela.
       var miniaturas = regiao.querySelectorAll('img[src^="blob:"], img[src^="data:image"]');
       for (var m = 0; m < miniaturas.length; m++) {
         var medidas = miniaturas[m].getBoundingClientRect();
-        if (medidas.width >= 24 && medidas.height >= 24) {
-          return { estado: "sim", motivo: "miniatura" };
-        }
+        if (medidas.width < 24 || medidas.height < 24) continue;
+        aceitar(miniaturas[m], {
+          chave: "preview:" + (miniaturas[m].currentSrc || miniaturas[m].src || ""),
+          nome: nomeDeArquivoVisivel(miniaturas[m].getAttribute("alt")),
+          tipo: "imagem",
+          interface: true,
+        });
       }
 
+      // 3. Chips: o contêiner do anexo, com nome acessível ou miniatura dentro.
       var chips = regiao.querySelectorAll(
         '[data-testid*="attachment" i], [data-test-id*="attachment" i], ' +
           '[data-testid*="file" i], [data-test-id*="file" i], [class*="attachment" i], ' +
           '[class*="file-chip" i], [class*="file-preview" i]',
       );
       for (var c = 0; c < chips.length; c++) {
-        if (elementoVisivel(chips[c])) return { estado: "sim", motivo: "chip" };
+        if (!elementoVisivel(chips[c])) continue;
+        var rotulo =
+          nomeDeArquivoVisivel(chips[c].getAttribute("title")) ||
+          nomeDeArquivoVisivel(chips[c].getAttribute("aria-label")) ||
+          nomeDeArquivoVisivel(chips[c].textContent);
+        var miniatura = chips[c].querySelector('img[src^="blob:"], img[src^="data:image"]');
+        aceitar(chips[c], {
+          chave: miniatura
+            ? "preview:" + (miniatura.currentSrc || miniatura.src || "")
+            : rotulo
+              ? "nome:" + rotulo.toLowerCase()
+              : "chip:",
+          nome: rotulo,
+          tipo: miniatura ? "imagem" : tipoPeloNome(rotulo),
+          interface: true,
+        });
       }
 
-      // PDF não tem miniatura em várias ferramentas: o chip mostra só o nome.
+      // 4. PDF não tem miniatura em várias ferramentas: o chip mostra só o nome.
       // Restringir a elementos pequenos evita contar um nome de arquivo citado
       // no próprio texto digitado.
       var candidatos = regiao.querySelectorAll("span, div, p, a, button");
       for (var t = 0; t < candidatos.length && t < 400; t++) {
         var no = candidatos[t];
         if (no === estado.campo || no.isContentEditable) continue;
-        var rotulo = String(
-          no.getAttribute("title") || no.getAttribute("aria-label") || "",
-        ).trim();
-        if (rotulo && NOME_DE_ARQUIVO.test(rotulo)) return { estado: "sim", motivo: "rótulo" };
-        if (no.childElementCount > 2) continue;
-        var texto = String(no.textContent || "").trim();
-        if (texto && texto.length <= 80 && NOME_DE_ARQUIVO.test(texto)) {
-          return { estado: "sim", motivo: "nome no chip" };
+        if (estado.campo.contains(no)) continue;
+        var texto =
+          nomeDeArquivoVisivel(no.getAttribute("title")) ||
+          nomeDeArquivoVisivel(no.getAttribute("aria-label"));
+        if (!texto) {
+          if (no.childElementCount > 2) continue;
+          texto = nomeDeArquivoVisivel(no.textContent);
         }
+        if (!texto) continue;
+        aceitar(no, {
+          chave: "nome:" + texto.toLowerCase(),
+          nome: texto,
+          tipo: tipoPeloNome(texto),
+          interface: true,
+        });
       }
 
-      return { estado: "nao", motivo: "região sem anexo" };
+      // O que está desenhado na interface vem primeiro na conciliação: é ele
+      // que confirma o anexo; o input só complementa a identidade.
+      itens.sort(function (a, b) {
+        return Number(Boolean(b.interface)) - Number(Boolean(a.interface));
+      });
+
+      if (itens.length) return { estado: "sim", motivo: "anexo visível", itens: itens };
+      return { estado: "nao", motivo: "região sem anexo", itens: [] };
     } catch (erro) {
-      return { estado: "?", motivo: "falha ao inspecionar" };
+      return { estado: "?", motivo: "falha ao inspecionar", itens: [] };
     }
+  }
+
+  /**
+   * A ferramenta guarda o File no input mesmo depois de o colaborador apagar o
+   * anexo. A varredura automática não pode trazê-lo de volta; uma escolha
+   * explícita (change/paste/drop) pode, porque é o colaborador anexando de novo.
+   */
+  var PRAZO_ANEXO_DESCARTADO = 120000;
+
+  function lembrarAnexoDescartado(chave) {
+    if (!chave) return;
+    estado.anexosDescartados[chave] = Date.now();
+  }
+
+  function anexoDescartado(chave) {
+    if (!chave) return false;
+    var em = estado.anexosDescartados[chave];
+    if (!em) return false;
+    if (Date.now() - em > PRAZO_ANEXO_DESCARTADO) {
+      delete estado.anexosDescartados[chave];
+      return false;
+    }
+    return true;
+  }
+
+  function nomeParaComparacao(nome) {
+    return String(nome || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ");
+  }
+
+  /** Nome igual ou truncado pela própria ferramenta ("relatório-2….pdf"). */
+  function nomeCombina(nomeDoItem, nomeDoAnexo) {
+    var item = nomeParaComparacao(nomeDoItem)
+      .replace(/…$/, "")
+      .replace(/\.{3}$/, "");
+    var anexo = nomeParaComparacao(nomeDoAnexo);
+    if (!item || !anexo) return false;
+    if (item === anexo) return true;
+    return item.length >= 6 && anexo.indexOf(item) === 0;
+  }
+
+  // O chip do anexo recém-escolhido pode aparecer alguns instantes depois do
+  // File; dentro dessa janela o anexo não é considerado ausente.
+  var GRACA_ANEXO_NOVO = 3000;
+
+  /**
+   * Confronta os anexos guardados com o que o compositor mostra agora.
+   *
+   * O caso que motivou esta função: o colaborador apaga a imagem e anexa um
+   * PDF no lugar, sem o compositor ficar vazio entre os dois. Como a leitura
+   * nunca dizia "nao", o anexo apagado continuava somando risco ao novo. Aqui
+   * cada item visível é casado com um anexo (mesma chave, mesmo nome ou, na
+   * falta de nome, o anexo mais recente do mesmo tipo); o que sobra sem
+   * correspondência saiu do compositor e deixa de valer.
+   *
+   * Só descarta quando a contagem confirma: menos itens visíveis daquele tipo
+   * do que anexos guardados. Chip opaco (sem nome nem tipo) nunca autoriza
+   * remoção — na dúvida, o risco identificado permanece.
+   */
+  function conciliarAnexosVisiveis(itens) {
+    if (!estado.anexos.length || !itens.length) return;
+
+    var disponiveis = estado.anexos.slice();
+    var reivindicados = [];
+    var comInterface = [];
+    var semIdentidade = [];
+    var tokens = [];
+    var nomesVistos = [];
+    var agora = Date.now();
+
+    function reivindicar(indice) {
+      var anexo = disponiveis[indice];
+      reivindicados.push(anexo);
+      disponiveis.splice(indice, 1);
+      return anexo;
+    }
+
+    /** O anexo está desenhado agora: o compositor confirma que ele existe. */
+    function confirmarNaInterface(anexo) {
+      if (!anexo) return;
+      anexo.vistoNaInterface = agora;
+      if (comInterface.indexOf(anexo) < 0) comInterface.push(anexo);
+    }
+
+    itens.forEach(function (item) {
+      var achado = -1;
+      if (item.chave) {
+        for (var i = 0; i < disponiveis.length; i++) {
+          if (disponiveis[i].chaveOrigem === item.chave) {
+            achado = i;
+            break;
+          }
+        }
+      }
+      if (achado < 0 && item.nome) {
+        for (var j = 0; j < disponiveis.length; j++) {
+          if (nomeCombina(item.nome, disponiveis[j].nome)) {
+            achado = j;
+            break;
+          }
+        }
+      }
+      if (achado >= 0) {
+        var encontrado = reivindicar(achado);
+        if (item.interface) confirmarNaInterface(encontrado);
+        if (item.nome) nomesVistos.push({ nome: item.nome, anexo: encontrado });
+        tokens.push(item);
+        return;
+      }
+      // O mesmo anexo pode ser desenhado duas vezes (input + chip, miniatura
+      // + nome). Não pode virar um segundo item na contagem.
+      var repetido = null;
+      if (item.nome) {
+        for (var k = 0; k < nomesVistos.length; k++) {
+          if (nomeCombina(item.nome, nomesVistos[k].nome)) {
+            repetido = nomesVistos[k];
+            break;
+          }
+        }
+      }
+      if (repetido) {
+        // O chip do mesmo arquivo confirma o anexo que o input identificou.
+        if (item.interface) confirmarNaInterface(repetido.anexo);
+        return;
+      }
+      if (item.nome) nomesVistos.push({ nome: item.nome, anexo: null });
+      semIdentidade.push(item);
+      tokens.push(item);
+    });
+
+    // Item sem nome legível casa pela ordem: a ferramenta desenha o anexo mais
+    // recente por último. Chip sem tipo não afirma nada sobre qual é.
+    semIdentidade.forEach(function (item) {
+      if (!item.tipo) return;
+      for (var i = disponiveis.length - 1; i >= 0; i--) {
+        if (disponiveis[i].tipo === item.tipo) {
+          var posicional = reivindicar(i);
+          if (item.interface) confirmarNaInterface(posicional);
+          return;
+        }
+      }
+    });
+
+    var opacos = tokens.filter(function (item) {
+      return !item.tipo;
+    }).length;
+    if (opacos) return;
+
+    // Em extração o chip pode ainda não ter sido desenhado: descartar jogaria
+    // fora justamente a análise em andamento.
+    function descartavel(anexo) {
+      if (anexo.status === "lendo" || anexo.status === "analisando") return false;
+      return agora - anexo.criadoEm >= GRACA_ANEXO_NOVO;
+    }
+
+    // 1. Nenhum item reivindicou o anexo e a contagem confirma: há menos itens
+    // visíveis daquele tipo do que anexos guardados.
+    var ausentes = disponiveis.filter(function (anexo) {
+      if (!descartavel(anexo)) return false;
+      var visiveis = tokens.filter(function (item) {
+        return item.tipo === anexo.tipo;
+      }).length;
+      var guardados = estado.anexos.filter(function (atual) {
+        return atual.tipo === anexo.tipo;
+      }).length;
+      return visiveis < guardados;
+    });
+
+    // 2. O anexo já apareceu na interface e agora só existe dentro do input (o
+    // chip sumiu): a ferramenta manteve o File, mas o anexo saiu do compositor.
+    var tiposNaInterface = {};
+    tokens.forEach(function (item) {
+      if (item.interface && item.tipo) tiposNaInterface[item.tipo] = true;
+    });
+    reivindicados.forEach(function (anexo) {
+      if (comInterface.indexOf(anexo) >= 0) return;
+      if (!anexo.vistoNaInterface) return;
+      if (!descartavel(anexo)) return;
+      if (tiposNaInterface[anexo.tipo]) return;
+      if (ausentes.indexOf(anexo) < 0) ausentes.push(anexo);
+    });
+
+    if (!ausentes.length) return;
+
+    ausentes.forEach(function (anexo) {
+      lembrarAnexoDescartado(anexo.chaveOrigem);
+      registrarDiagnostico("substituido", { tipo: anexo.tipo, via: anexo.via });
+    });
+    estado.anexos = estado.anexos.filter(function (anexo) {
+      return ausentes.indexOf(anexo) < 0;
+    });
+    if (!estado.anexos.length) {
+      estado.anexoVisualVistoEm = 0;
+      estado.anexosSemVisualEm = 0;
+      estado.anexosPendentesDesde = 0;
+      estado.anexoNaoVerificado = false;
+    }
+    agendarAnalise(0);
   }
 
   function compositorTemAnexoVisivel() {
@@ -929,14 +1216,19 @@
     var processando = estado.anexos.some(function (anexo) {
       return anexo.status === "lendo" || anexo.status === "analisando";
     });
-    if (processando) return;
 
     var inspecao = inspecionarAnexosVisiveis();
     if (inspecao.estado === "sim") {
       estado.anexoVisualVistoEm = Date.now();
       estado.anexosSemVisualEm = 0;
+      // Troca de anexo (um sai, outro entra) não passa por um compositor
+      // vazio: conciliar pelos itens visíveis é o único caminho. Vale também
+      // durante a extração, para o risco do anexo apagado não pairar sobre o
+      // novo enquanto o OCR/PDF roda.
+      conciliarAnexosVisiveis(inspecao.itens || []);
       return;
     }
+    if (processando) return;
     if (inspecao.estado !== "nao" || !estado.anexoVisualVistoEm) {
       estado.anexosSemVisualEm = 0;
       return;
@@ -950,6 +1242,9 @@
     if (Date.now() - estado.anexosSemVisualEm < 1200) return;
 
     registrarDiagnostico("removido", { motivo: inspecao.motivo });
+    estado.anexos.forEach(function (anexo) {
+      lembrarAnexoDescartado(anexo.chaveOrigem);
+    });
     estado.anexos = [];
     estado.anexosSemVisualEm = 0;
     estado.anexoVisualVistoEm = 0;
@@ -1597,6 +1892,7 @@
     if (estado.urlAtual !== location.href) {
       estado.urlAtual = location.href;
       estado.anexos = [];
+      estado.anexosDescartados = {};
       estado.colagem = null;
       estado.colagemEm = null;
       estado.snapshotPendente = null;
@@ -1774,6 +2070,9 @@
         // nada anexado. "?" e "sim" preservam o resultado já analisado.
         if (inspecionarAnexosVisiveis().estado !== "nao") return;
       }
+      estado.anexos.forEach(function (anexo) {
+        if (anexo.criadoEm <= marcador) lembrarAnexoDescartado(anexo.chaveOrigem);
+      });
       estado.anexos = estado.anexos.filter(function (anexo) {
         return anexo.criadoEm > marcador;
       });
@@ -3176,6 +3475,15 @@
     var chave =
       chaveOrigem ||
       "arquivo:" + arquivo.name + ":" + arquivo.size + ":" + arquivo.lastModified;
+
+    // A ferramenta costuma manter o File no input depois de o anexo ser
+    // apagado do compositor. A varredura automática não pode ressuscitar o que
+    // saiu; uma escolha explícita do colaborador pode.
+    if (via === "input" || via === "preview") {
+      if (anexoDescartado(chave)) return false;
+    } else if (estado.anexosDescartados[chave]) {
+      delete estado.anexosDescartados[chave];
+    }
 
     // O mesmo arquivo escolhido de novo não passa pelo OCR outra vez. Um anexo
     // que falhou, porém, pode ser tentado de novo.
