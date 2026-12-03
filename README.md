@@ -91,7 +91,7 @@ sequenceDiagram
 
 ## Motor de detecção e organização das 44 regras
 
-O motor fica em `extensao/detectores.js` e roda dentro do content script. Ele recebe o texto digitado, os anexos já extraídos e a colagem, e devolve somente metadados: tipo detectado, área, risco e número de ocorrências.
+O motor fica em `extensao/detectores.js` e roda dentro do content script. Ele recebe o texto digitado (inclusive o que foi colado) e os anexos já extraídos, e devolve somente metadados: tipo detectado, área, risco e número de ocorrências.
 
 A análise combina duas camadas:
 
@@ -106,8 +106,6 @@ A análise combina duas camadas:
 | `regex` | O padrão é compilado como `RegExp` com flags `gi`, limitado a 500 caracteres. Uma expressão inválida é ignorada em tempo de execução, e o cadastro no painel recusa regex inválida antes de gravar. |
 
 Regras com nome `cpf` ou `cnpj` passam por um validador adicional: a expressão encontra o candidato e o dígito verificador decide se ele conta como ocorrência, o que evita alertas com números inválidos. A contagem por regra é limitada a 50 ocorrências.
-
-Colagens com 1.200 caracteres ou mais geram uma detecção própria ("Colagem de texto longo"), classificada como alto risco quando há indício de código-fonte, 6.000 caracteres ou 80 linhas; caso contrário, médio.
 
 ### Organização da matriz
 

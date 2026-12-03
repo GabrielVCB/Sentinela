@@ -39,8 +39,6 @@ interface Motor {
   validarLuhn(valor: string): boolean;
   pareceSegredoAltaEntropia(valor: string): boolean;
   pareceCodigoFonte(texto: string): boolean;
-  avaliarColagem(texto: string): Deteccao | null;
-  LIMITE_COLAGEM: number;
   aplicarRegra(regra: RegraEntrada, texto: string): Deteccao | null;
   classificar(deteccoes: Deteccao[]): Risco;
   consolidar(deteccoes: Deteccao[]): Deteccao[];
@@ -49,7 +47,6 @@ interface Motor {
   analisarConteudo(
     texto: string,
     anexos?: Array<{ deteccoes?: Deteccao[] }>,
-    colagem?: { deteccao?: Deteccao } | null,
     regras?: RegraEntrada[],
   ): Analise;
 }
@@ -63,8 +60,6 @@ function obterMotor(): Motor {
   }
   return motor;
 }
-
-export const LIMITE_COLAGEM = obterMotor().LIMITE_COLAGEM;
 
 export function normalizar(texto: string) {
   return obterMotor().normalizar(texto);
@@ -90,10 +85,6 @@ export function pareceCodigoFonte(texto: string) {
   return obterMotor().pareceCodigoFonte(texto);
 }
 
-export function avaliarColagem(texto: string) {
-  return obterMotor().avaliarColagem(texto);
-}
-
 export function aplicarRegra(regra: RegraEntrada, texto: string) {
   return obterMotor().aplicarRegra(regra, texto);
 }
@@ -117,8 +108,7 @@ export function analisarTexto(texto: string, regras: RegraEntrada[] = []) {
 export function analisarConteudo(
   texto: string,
   anexos: Array<{ deteccoes?: Deteccao[] }> = [],
-  colagem: { deteccao?: Deteccao } | null = null,
   regras: RegraEntrada[] = [],
 ) {
-  return obterMotor().analisarConteudo(texto, anexos, colagem, regras);
+  return obterMotor().analisarConteudo(texto, anexos, regras);
 }

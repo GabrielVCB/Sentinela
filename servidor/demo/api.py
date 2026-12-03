@@ -31,7 +31,7 @@ TIPOS_REGRA = ("regex", "palavra-chave")
 ROTULOS_NIVEL = {"baixo": "Baixo", "medio": "Médio", "alto": "Alto"}
 ROTULOS_ORIGEM = {
     "texto": "Texto digitado",
-    "colagem": "Colagem de texto longo",
+    "colagem": "Colagem",
     "imagem": "Print ou imagem",
     "pdf": "Arquivo PDF",
     "anexo": "Imagem e PDF",

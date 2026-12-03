@@ -58,8 +58,18 @@ test("conteúdo de texto e anexo é somado", () => {
   const anexo = {
     deteccoes: [{ tipo: "Token ou chave de API", area: "TI", risco: "alto", ocorrencias: 1 }],
   };
-  const resultado = motor.analisarConteudo("CPF: 529.982.247-25", [anexo], null, []);
+  const resultado = motor.analisarConteudo("CPF: 529.982.247-25", [anexo], []);
   assert.equal(resultado.deteccoes.length, 2);
   assert.equal(resultado.nivel, "alto");
   assert.equal(resultado.totalOcorrencias, base.totalOcorrencias + 1);
+});
+
+test("colagem longa não é risco por si só", () => {
+  const bloco = "Revisar a redação do comunicado interno antes de publicar. ".repeat(120);
+  assert.ok(bloco.length > 6000, "o texto do teste precisa passar do antigo limite");
+  const resultado = motor.analisarConteudo(bloco, [], []);
+  assert.equal(resultado.deteccoes.length, 0);
+  assert.equal(resultado.nivel, "baixo");
+  assert.equal(motor.avaliarColagem, undefined, "a heurística de colagem foi removida");
+  assert.equal(motor.LIMITE_COLAGEM, undefined);
 });

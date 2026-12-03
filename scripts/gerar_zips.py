@@ -28,9 +28,12 @@ IGNORAR_DIR = {
     # Capturas e relatórios de verificação local não fazem parte do projeto.
     "artifacts",
 }
+# Só o próprio ZIP do projeto fica de fora: incluí-lo dentro de si mesmo dobraria
+# o arquivo sem necessidade. O ZIP da extensão entra no pacote porque o README
+# aponta para `public/sentinela-extensao.zip` — sem ele, quem baixa o projeto e
+# clica em "Baixar a extensão" caía em um caminho inexistente.
 IGNORAR_ARQUIVO = {
     "public/sentinela-projeto.zip",
-    "public/sentinela-extensao.zip",
 }
 
 
@@ -70,5 +73,7 @@ def gerar_extensao() -> Path:
 
 
 if __name__ == "__main__":
-    for arquivo in (gerar_projeto(), gerar_extensao()):
+    # A extensão vem primeiro: o pacote do projeto inclui o ZIP dela, que precisa
+    # ser o da versão atual e não o da geração anterior.
+    for arquivo in (gerar_extensao(), gerar_projeto()):
         print(f"{arquivo.relative_to(RAIZ)}: {arquivo.stat().st_size / 1024 / 1024:.1f} MB")

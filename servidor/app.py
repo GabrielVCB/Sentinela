@@ -765,9 +765,12 @@ DIRETORIOS_FORA_DO_ZIP = {
     "artifacts",
 }
 
+# Só o próprio ZIP do projeto fica de fora (inclusão de si mesmo). O ZIP da
+# extensão entra no pacote porque o README aponta para
+# `public/sentinela-extensao.zip`: sem ele, o link de download abria um caminho
+# inexistente em quem baixou o projeto.
 ARQUIVOS_FORA_DO_ZIP = {
     "public/sentinela-projeto.zip",
-    "public/sentinela-extensao.zip",
 }
 
 
@@ -2042,7 +2045,7 @@ def api_exportar_csv():
     rotulos = {"baixo": "Baixo", "medio": "Médio", "alto": "Alto"}
     origens = {
         "texto": "Texto digitado",
-        "colagem": "Colagem de texto longo",
+        "colagem": "Colagem",
         "imagem": "Print ou imagem",
         "pdf": "Arquivo PDF",
         "anexo": "Imagem e PDF",

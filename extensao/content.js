@@ -1830,21 +1830,17 @@
     estado.textoAnalisado = texto;
     var engine = motor();
 
-    // Colagem: a marca vale por 2 s depois do evento paste e é recalculada
-    // com o texto que está no campo agora — colar por cima do conteúdo
-    // anterior troca a classificação em vez de manter a primeira.
+    // Colagem: a marca vale por 2 s depois do evento paste e serve apenas para
+    // a ORIGEM do alerta (auditoria). Ela não gera risco por si só: o texto
+    // colado passa pelas mesmas regras do texto digitado, sem classificação
+    // própria por tamanho.
     if (estado.colagemEm && Date.now() - estado.colagemEm > 2000) estado.colagemEm = null;
     if (estado.colagemEm) {
-      var limiteColagem = engine && engine.LIMITE_COLAGEM ? engine.LIMITE_COLAGEM : 1200;
-      estado.colagem =
-        engine && texto.length >= limiteColagem
-          ? {
-              deteccao: engine.avaliarColagem(texto),
-              preview: texto.slice(0, 60),
-              tamanho: texto.length,
-              em: Date.now(),
-            }
-          : null;
+      estado.colagem = {
+        preview: texto.slice(0, 60),
+        tamanho: texto.length,
+        em: Date.now(),
+      };
       estado.colagemEm = null;
       estado.bannerOculto = false;
       estado.assinaturaBanner = "";
@@ -1869,14 +1865,13 @@
       return;
     }
 
-    // Texto + imagem/PDF + colagem em uma única análise. A função mescla as
-    // detecções, então nunca há um caminho que analise só a imagem.
+    // Texto + imagem/PDF em uma única análise. A função mescla as detecções,
+    // então nunca há um caminho que analise só a imagem.
     if (engine && typeof engine.analisarConteudo === "function") {
       try {
         estado.analise = engine.analisarConteudo(
           texto,
           estado.anexos,
-          estado.colagem,
           estado.config.regras || []
         );
       } catch (erro) {

@@ -76,7 +76,7 @@ const ROTULO_NIVEL = {
 };
 const ROTULO_ORIGEM = {
   texto: "Texto digitado",
-  colagem: "Colagem de texto longo",
+  colagem: "Colagem",
   imagem: "Imagem ou captura de tela",
   pdf: "Arquivo PDF",
   anexo: "Imagem e PDF",

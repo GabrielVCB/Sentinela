@@ -194,9 +194,9 @@ const RECURSOS: Array<{ grupo: string; itens: Recurso[] }> = [
         Icon: FileText,
       },
       {
-        titulo: "Colagens grandes",
+        titulo: "Colagens",
         texto:
-          "A colagem é analisada antes de chegar ao site. Blocos longos, listas e código têm classificação própria.",
+          "O texto colado é analisado antes de chegar ao site, com as mesmas regras do texto digitado.",
         Icon: ClipboardPaste,
       },
     ],

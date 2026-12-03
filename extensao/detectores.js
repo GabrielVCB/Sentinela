@@ -921,27 +921,6 @@
     return deteccoes;
   }
 
-  /** Tamanho mínimo, em caracteres, para tratar uma colagem como bloco. */
-  var LIMITE_COLAGEM = 1200;
-
-  /**
-   * Classifica uma colagem de bloco inteiro: trechos grandes de texto, código
-   * ou listas colados de uma só vez escapam da revisão linha a linha.
-   */
-  function avaliarColagem(texto) {
-    var limpo = String(texto || "").trim();
-    if (limpo.length < LIMITE_COLAGEM) return null;
-    var linhas = limpo.split("\n").length;
-    var risco =
-      pareceCodigoFonte(limpo) || limpo.length >= 6000 || linhas >= 80 ? "alto" : "medio";
-    return {
-      tipo: "Colagem de texto longo",
-      area: "Segurança da Informação",
-      risco: risco,
-      ocorrencias: 1,
-    };
-  }
-
   /**
    * Regras regex que representam documentos com dígito verificador.
    *
@@ -1096,8 +1075,11 @@
    * O content script usa esta função em vez de escolher "texto OU imagem":
    * assim, um prompt com imagem e texto sempre soma as duas listas de
    * detecções, independentemente da ordem em que o DOM foi atualizado.
+   *
+   * Texto colado não tem regra própria: ele entra em `texto` e é avaliado
+   * pelas mesmas regras do texto digitado. O tamanho da colagem não é risco.
    */
-  function analisarConteudo(texto, anexos, colagem, regras) {
+  function analisarConteudo(texto, anexos, regras) {
     var base = analisarTexto(texto, regras);
     var extras = [];
 
@@ -1107,7 +1089,6 @@
       }
     });
 
-    if (colagem && colagem.deteccao) extras.push(colagem.deteccao);
     if (!extras.length) return base;
     return mesclarDeteccoes(base.deteccoes.concat(extras));
   }
@@ -1120,8 +1101,6 @@
     validarLuhn: validarLuhn,
     pareceSegredoAltaEntropia: pareceSegredoAltaEntropia,
     pareceCodigoFonte: pareceCodigoFonte,
-    avaliarColagem: avaliarColagem,
-    LIMITE_COLAGEM: LIMITE_COLAGEM,
     aplicarRegra: aplicarRegra,
     classificar: classificar,
     consolidar: consolidar,
