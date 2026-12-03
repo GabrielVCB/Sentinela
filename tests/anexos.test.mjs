@@ -282,10 +282,22 @@ test("Claude: imagem colada no compositor é capturada pelo evento paste", async
     },
   });
   compositor.dispatchEvent(evento);
+  // A plataforma aceitou a colagem e desenhou a miniatura no compositor: é
+  // esse desenho, e não o evento paste, que confirma o anexo.
+  const chip = doc.createElement("div");
+  chip.dataset.largura = "72";
+  chip.dataset.altura = "72";
+  const miniatura = doc.createElement("img");
+  miniatura.src =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  miniatura.dataset.largura = "72";
+  miniatura.dataset.altura = "72";
+  chip.appendChild(miniatura);
+  doc.querySelector("fieldset").appendChild(chip);
 
   await ate(
     () => banner(doc).includes("Risco Alto"),
-    "a imagem colada deveria passar pelo OCR local e ser classificada",
+    "a imagem colada e desenhada no compositor deveria passar pelo OCR local",
   );
 });
 

@@ -203,8 +203,12 @@ export function avaliarArquivo(win, nome, tipo, conteudo) {
 const MINIATURA =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
-export function desenharChipImagem(doc, id, origem = MINIATURA) {
-  const faixa = doc.querySelector(".composer-attachments");
+export function desenharChipImagem(
+  doc,
+  id,
+  origem = MINIATURA,
+  faixa = doc.querySelector(".composer-attachments"),
+) {
   const chip = doc.createElement("div");
   chip.className = "attachment";
   chip.dataset.largura = "72";
@@ -220,8 +224,7 @@ export function desenharChipImagem(doc, id, origem = MINIATURA) {
 }
 
 /** Chip de PDF (só o nome) desenhado pela ferramenta. */
-export function desenharChipPdf(doc, nome) {
-  const faixa = doc.querySelector(".composer-attachments");
+export function desenharChipPdf(doc, nome, faixa = doc.querySelector(".composer-attachments")) {
   const chip = doc.createElement("div");
   chip.className = "attachment file-chip";
   chip.dataset.largura = "140";

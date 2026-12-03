@@ -287,6 +287,14 @@
   // Teto absoluto de bloqueio. Nenhum estado de carregamento pode prender o
   // colaborador indefinidamente.
   var PRAZO_MAXIMO_BLOQUEIO = 30000;
+  // Colagem e arraste são intenção, não prova de anexação: quem decide é o
+  // desenho no compositor. Estes limites dizem apenas quanto tempo o Sentinela
+  // espera esse desenho antes de concluir que a plataforma não anexou o
+  // arquivo — a presença continua sendo lida do DOM, nunca do evento.
+  var DESCANSO_COLAGEM = 1200;
+  var PRAZO_CONFIRMACAO_ANEXO = 15000;
+  // Altura mínima útil do aviso para preferir um dos lados do compositor.
+  var ALTURA_MINIMA_AVISO = 96;
   var DEBOUNCE = 250;
   var INTERVALO_VIGIA = 1000; // rede de segurança para editores que não avisam mudanças
 
@@ -339,6 +347,8 @@
     varreduraEm: 0,
     urlAtual: location.href,
     observador: null,
+    observadorTamanho: null,
+    alvosTamanho: [],
     localizarTimer: null,
     posicaoTimer: null,
     vigias: [],
@@ -1261,28 +1271,66 @@
         if (entradas[indice].rotulo) anexo.rotuloVisual = entradas[indice].rotulo;
         anexo.faltas = 0;
         anexo.presenca = "confirmada";
+        // Desenhado no compositor: deixa de ser intenção e passa a integrar a
+        // composição de verdade.
+        anexo.provisorio = false;
+        anexo.faltasTardias = 0;
+        clearTimeout(anexo.timerConfirmacao);
+        anexo.timerConfirmacao = null;
+        // A ferramenta desenhou o anexo: agora a análise local pode começar.
+        if (anexo.status === "aguardando" && anexo.fonte) iniciarExtracaoDeArquivo(anexo);
         return;
       }
       anexo.faltas = (anexo.faltas || 0) + 1;
-      anexo.presenca = "ausente";
+      anexo.presenca = anexo.provisorio ? "pendente" : "ausente";
       if (anexo.ancora && anexo.faltas === 1) precisaConfirmar = true;
       // Sem chip reconhecido não há como afirmar remoção: o item é preservado e
       // a falta de confirmação visual fica registrada no diagnóstico.
-      if (!anexo.ancora && anexo.faltas === 1) {
+      if (!anexo.ancora && anexo.faltas === 1 && !anexo.provisorio) {
         registrarDiagnostico("anexo-sem-ancora", { tipo: anexo.tipo });
       }
     });
 
     var removidos = 0;
-    if (detalhe.confiavel) {
-      estado.anexos.forEach(function (anexo) {
-        if (casados[anexo.id]) return;
-        if (!anexo.ancora) return;
-        if ((anexo.faltas || 0) < 2) return;
-        soltarAnexo(anexo, "chip ausente");
-        removidos++;
-      });
-    }
+    estado.anexos.forEach(function (anexo) {
+      if (casados[anexo.id]) return;
+      var faltas = anexo.faltas || 0;
+
+      // Item vindo de colagem/arraste que a ferramenta nunca desenhou: ele não
+      // faz parte da composição. Duas leituras confiáveis, depois do tempo de a
+      // plataforma montar o chip, dizem que o arquivo não foi anexado; o teto
+      // vale mesmo sem leitura confiável, para não sobrar item fantasma.
+      if (anexo.provisorio) {
+        var idade = Date.now() - anexo.criadoEm;
+        var desistir = function (motivo) {
+          // A colagem nunca foi confirmada: a digital não entra na lista de
+          // descartadas, senão uma anexação tardia seria ignorada para sempre.
+          soltarAnexo(anexo, motivo, false);
+          registrarDiagnostico("anexo-nao-anexado", { tipo: anexo.tipo, motivo: motivo });
+          removidos++;
+        };
+        if (idade >= PRAZO_CONFIRMACAO_ANEXO) {
+          desistir("prazo");
+          return;
+        }
+        if (!detalhe.confiavel || idade < DESCANSO_COLAGEM) return;
+        anexo.faltasTardias = (anexo.faltasTardias || 0) + 1;
+        if (anexo.faltasTardias >= 2) {
+          desistir("sem chip");
+          return;
+        }
+        // A segunda leitura é espaçada: prova que o chip não apareceu depois
+        // da primeira, não um quadro intermediário de re-render.
+        agendarConfirmacaoDeAnexo(anexo, 400);
+        return;
+      }
+
+      if (!detalhe.confiavel) return;
+      if (!anexo.ancora) return;
+      if (faltas < 2) return;
+      soltarAnexo(anexo, "chip ausente");
+      removidos++;
+    });
 
     // Anexo restaurado pela ferramenta (rascunho, re-render) que ainda está no
     // input e não pertence a nenhum item atual.
@@ -1422,13 +1470,31 @@
   }
 
   /**
+   * Leitura extra de confirmação para um anexo provisório: espaçada da
+   * anterior, para distinguir "não foi anexado" de um quadro de re-render.
+   */
+  function agendarConfirmacaoDeAnexo(anexo, atraso) {
+    if (!anexo || anexo.timerConfirmacao) return;
+    anexo.timerConfirmacao = setTimeout(function () {
+      anexo.timerConfirmacao = null;
+      if (anexo.cancelado || estado.encerrado) return;
+      if (estado.anexos.indexOf(anexo) < 0) return;
+      agendarReconciliacaoDeAnexos(true);
+    }, Math.max(0, Number(atraso) || 0));
+  }
+
+  /**
    * O anexo deixou de pertencer à composição: o resultado sai do aviso na hora
    * e uma resposta atrasada da extração é descartada em vez de reaparecer.
    */
-  function soltarAnexo(anexo, motivo) {
+  function soltarAnexo(anexo, motivo, lembrarDigital) {
     if (!anexo) return false;
     anexo.cancelado = true;
-    if (anexo.digital) lembrarDigitalDescartada(anexo.digital);
+    clearTimeout(anexo.timerConfirmacao);
+    anexo.timerConfirmacao = null;
+    // Solta a referência ao arquivo: o conteúdo não fica retido na memória.
+    anexo.fonte = null;
+    if (anexo.digital && lembrarDigital !== false) lembrarDigitalDescartada(anexo.digital);
     estado.anexos = estado.anexos.filter(function (atual) {
       return atual !== anexo;
     });
@@ -1440,6 +1506,9 @@
   function descartarAnexo(anexo) {
     if (!anexo) return;
     anexo.cancelado = true;
+    clearTimeout(anexo.timerConfirmacao);
+    anexo.timerConfirmacao = null;
+    anexo.fonte = null;
     estado.anexos = estado.anexos.filter(function (atual) {
       return atual !== anexo;
     });
@@ -1576,14 +1645,18 @@
     return raiz && raiz.host ? raiz.host : null;
   }
 
-  /** Sobe a árvore (inclusive Shadow DOM) procurando uma região de mensagem. */
-  function emRegiaoDeMensagem(elemento) {
+  /**
+   * Sobe a árvore (inclusive Shadow DOM) e devolve o seletor de "região de
+   * mensagem" que casou, ou "". O seletor entra no diagnóstico do console:
+   * é o que explica por que um candidato foi descartado.
+   */
+  function regiaoDeMensagemResponsavel(elemento) {
     var no = elemento;
     var passos = 0;
     while (no && no.nodeType === 1 && passos < 40) {
       for (var i = 0; i < REGIOES_DE_MENSAGEM.length; i++) {
         try {
-          if (no.matches(REGIOES_DE_MENSAGEM[i])) return true;
+          if (no.matches(REGIOES_DE_MENSAGEM[i])) return REGIOES_DE_MENSAGEM[i];
         } catch (erro) {
           /* seletor sem suporte: segue para o próximo */
         }
@@ -1591,7 +1664,11 @@
       no = paiNoDom(no);
       passos++;
     }
-    return false;
+    return "";
+  }
+
+  function emRegiaoDeMensagem(elemento) {
+    return regiaoDeMensagemResponsavel(elemento) !== "";
   }
 
   /** A caixa de entrada precisa aceitar digitação agora. */
@@ -1608,12 +1685,47 @@
   }
 
   /**
+   * Nós auxiliares do editor rico, que nunca são a caixa de digitação.
+   * O Quill (Gemini) mantém um `.ql-clipboard` contenteditable fora da tela
+   * (0×1) dentro do mesmo contêiner: ele herda a visibilidade do ancestral e
+   * por isso passava por candidato, mas quem recebe texto é o `.ql-editor`.
+   */
+  var EDITORES_AUXILIARES = [
+    ".ql-clipboard",
+    ".ql-hidden",
+    ".ProseMirror-gapcursor",
+    "[aria-hidden='true'][contenteditable]",
+    "[contenteditable][hidden]",
+  ];
+
+  function editorAuxiliar(elemento) {
+    if (!elemento || elemento.nodeType !== 1) return false;
+    for (var i = 0; i < EDITORES_AUXILIARES.length; i++) {
+      try {
+        if (elemento.matches(EDITORES_AUXILIARES[i])) return true;
+        if (typeof elemento.closest === "function" && elemento.closest(EDITORES_AUXILIARES[i])) {
+          return true;
+        }
+      } catch (erro) {
+        /* seletor sem suporte */
+      }
+    }
+    return false;
+  }
+
+  /**
    * Um campo válido é editável e não pertence a uma mensagem da IA nem a um
    * documento/artefato aberto ao lado do chat.
+   *
+   * Contêiner de composição reconhecido vence a exclusão de "região de
+   * mensagem": no Gemini o editor fica dentro do bloco que envolve a conversa,
+   * e o veto por ancestral descartava o `.ql-editor` real (causa do
+   * "compositor não encontrado"). Nós auxiliares do editor continuam fora.
    */
   function campoValido(elemento) {
     if (!elemento || elemento.nodeType !== 1) return false;
-    if (emRegiaoDeMensagem(elemento)) return false;
+    if (editorAuxiliar(elemento)) return false;
+    if (!emCompositor(elemento) && emRegiaoDeMensagem(elemento)) return false;
     if (emRegiaoDeDocumento(elemento)) return false;
     return aceitaDigitacao(elemento);
   }
@@ -1714,6 +1826,7 @@
    */
   function parecePrompt(elemento) {
     if (!elemento) return false;
+    if (editorAuxiliar(elemento)) return false;
     if (emRegiaoDeDocumento(elemento)) return false;
     // Campos de busca do menu lateral não são o prompt do chat.
     if (elemento.closest("nav, aside, header, [role='navigation'], [role='search']")) return false;
@@ -1861,6 +1974,7 @@
     if (!alvo || alvo === document.body || !alvo.matches) return null;
     if (
       alvo.matches('textarea, [contenteditable]:not([contenteditable="false"]), [role="textbox"]') &&
+      !editorAuxiliar(alvo) &&
       elementoVisivel(alvo) &&
       campoValido(alvo) &&
       parecePrompt(alvo)
@@ -1902,6 +2016,9 @@
           for (var i = 0; i < editaveis.length; i++) {
             var candidato = editaveis[i];
             if (!aceitaDigitacao(candidato)) continue;
+            // O .ql-clipboard do Quill também é contenteditable e fica no
+            // mesmo bloco do botão de envio: nunca é a caixa de digitação.
+            if (editorAuxiliar(candidato)) continue;
             if (emRegiaoDeDocumento(candidato)) continue;
             // Quem está no bloco do botão de envio só pode ser o compositor:
             // aceita mesmo quando o editor ainda está com 0×0 e a região em
@@ -1953,6 +2070,9 @@
         (ehPrompt ? 1e14 : 0) +
         (naJanela ? 1e13 : 0) +
         (temTexto ? 1e12 : 0) +
+        // Contêiner de composição reconhecido vence um campo maior em outra
+        // área da página (o Gemini desenha o editor dentro de rich-textarea).
+        (emCompositor(elemento) ? 1e10 : 0) +
         Math.min(area, 1e9) +
         retangulo.top;
       if (pontuacao > melhor) {
@@ -2026,8 +2146,14 @@
         var medidas = elemento.getBoundingClientRect();
         var motivos = [];
         if (!aceitaDigitacao(elemento)) motivos.push("não aceita digitação");
+        if (editorAuxiliar(elemento)) motivos.push("nó auxiliar do editor");
         if (!elementoVisivel(elemento)) motivos.push("invisível");
-        if (emRegiaoDeMensagem(elemento)) motivos.push("região de mensagem");
+        // O seletor que casou vai no log: sem ele, só restava adivinhar qual
+        // ancestral derrubou o candidato.
+        var regiaoMensagem = regiaoDeMensagemResponsavel(elemento);
+        if (regiaoMensagem && !emCompositor(elemento)) {
+          motivos.push("região de mensagem: " + regiaoMensagem);
+        }
         if (emRegiaoDeDocumento(elemento)) motivos.push("região de documento");
         if (!parecePrompt(elemento)) motivos.push("sem sinal de prompt");
         var classes =
@@ -2157,6 +2283,8 @@
       agendarPosicao();
       return;
     }
+    // O compositor muda de altura sozinho (chips, quebras de linha, anexos).
+    observarTamanhoDoCompositor();
 
     if (escolhido !== estado.campo) {
       var trocou = estado.campo !== null;
@@ -2313,9 +2441,15 @@
       estado.colagem = null;
     }
 
+    // Item provisório (colagem/arraste) ainda não é composição: enquanto a
+    // ferramenta não o desenhar, ele não entra no risco nem na contagem.
+    var anexosNaComposicao = estado.anexos.filter(function (anexo) {
+      return !anexo.provisorio;
+    });
+
     if (
       !texto.trim() &&
-      estado.anexos.length === 0 &&
+      anexosNaComposicao.length === 0 &&
       !estado.anexoNaoVerificado &&
       !estado.anexosPendentesDesde
     ) {
@@ -2334,7 +2468,7 @@
       try {
         estado.analise = engine.analisarConteudo(
           texto,
-          estado.anexos,
+          anexosNaComposicao,
           estado.config.regras || []
         );
       } catch (erro) {
@@ -2349,7 +2483,7 @@
     // aviso não pode tratar as duas coisas como o mesmo resultado.
     var naoVerificados = 0;
     var pendentes = 0;
-    estado.anexos.forEach(function (anexo) {
+    anexosNaComposicao.forEach(function (anexo) {
       if (anexo.status === "erro" || anexo.status === "vazio" || anexo.regrasDesatualizadas) {
         naoVerificados++;
       } else if (anexo.status === "lendo" || anexo.status === "analisando") {
@@ -2704,7 +2838,11 @@
             ":" +
             item.status +
             ":" +
-            (item.deteccoes ? item.deteccoes.length : 0)
+            (item.deteccoes ? item.deteccoes.length : 0) +
+            // Uma troca de regras muda o rótulo do anexo sem mudar o número de
+            // detecções: sem isso, o aviso antigo ficava na tela.
+            ":" +
+            (item.regrasDesatualizadas ? "antigas" : "")
           );
         })
         .join(",");
@@ -2836,10 +2974,13 @@
       }
     }
 
-    if (estado.anexos.length > 0 || (estado.pendentesVisuais || []).length > 0) {
+    var anexosDaComposicao = estado.anexos.filter(function (anexo) {
+      return !anexo.provisorio;
+    });
+    if (anexosDaComposicao.length > 0 || (estado.pendentesVisuais || []).length > 0) {
       var anexos = document.createElement("ul");
       anexos.className = "anexos";
-      estado.anexos.forEach(function (anexo) {
+      anexosDaComposicao.forEach(function (anexo) {
         var item = document.createElement("li");
         item.className = "anexo" + (anexo.status === "erro" ? " erro" : "");
         var tipo = document.createElement("b");
@@ -2930,10 +3071,14 @@
 
   function textoDoAnexo(anexo) {
     if (anexo.status === "pendente") return "aguardando arquivo…";
+    if (anexo.status === "aguardando") return "aguardando anexação…";
     if (anexo.status === "lendo") return "lendo…";
     if (anexo.status === "analisando") return "analisando…";
     if (anexo.status === "erro") return anexo.erro || "falha";
     if (anexo.status === "vazio") return "sem texto legível";
+    // O conteúdo extraído é descartado após a análise: quando as regras mudam,
+    // o resultado anterior não pode se apresentar como classificação atual.
+    if (anexo.regrasDesatualizadas) return "regras anteriores";
     if (!anexo.deteccoes || anexo.deteccoes.length === 0) return "nada sensível";
     return plural(anexo.deteccoes.length, "tipo", "tipos");
   }
@@ -2944,6 +3089,87 @@
       estado.posicaoTimer = null;
       posicionar();
     });
+  }
+
+  /**
+   * Área interativa real do compositor: editor + contêiner de composição +
+   * chips desenhados. É o que o aviso não pode cobrir — dentro dela ficam o
+   * campo de digitação, as miniaturas, os botões de remover e o envio.
+   */
+  function areaInterativaDoCompositor() {
+    var campo = estado.campo;
+    if (!campo || !campo.isConnected) return null;
+    var base = campo.getBoundingClientRect();
+    var caixa = {
+      top: base.top,
+      bottom: base.bottom,
+      left: base.left,
+      right: base.right,
+      width: base.width,
+      height: base.height,
+    };
+
+    function unir(retangulo) {
+      if (!retangulo) return;
+      if (!(retangulo.width > 0 && retangulo.height > 0)) return;
+      // Um contêiner da altura da janela é a página, não o compositor.
+      if (retangulo.height > window.innerHeight * 0.75) return;
+      caixa.top = Math.min(caixa.top, retangulo.top);
+      caixa.bottom = Math.max(caixa.bottom, retangulo.bottom);
+      caixa.left = Math.min(caixa.left, retangulo.left);
+      caixa.right = Math.max(caixa.right, retangulo.right);
+      caixa.width = caixa.right - caixa.left;
+      caixa.height = caixa.bottom - caixa.top;
+    }
+
+    var detalhe = regiaoDoCompositorDetalhada();
+    if (detalhe.regiao && typeof detalhe.regiao.getBoundingClientRect === "function") {
+      unir(detalhe.regiao.getBoundingClientRect());
+    }
+    // Chips acima do editor (ChatGPT, Claude e Gemini desenham a faixa de
+    // anexos no topo do compositor) entram na área protegida.
+    var entradas = detalhe.regiao ? levantarAnexosVisiveis(detalhe.regiao) : [];
+    for (var i = 0; i < entradas.length; i++) unir(medidas(entradas[i].elemento));
+    return caixa;
+  }
+
+  /**
+   * O compositor cresce ao ganhar chips ou linhas: o aviso precisa se reposicionar
+   * sem esperar scroll/resize da janela.
+   */
+  function observarTamanhoDoCompositor() {
+    if (typeof window.ResizeObserver !== "function") return;
+    if (!estado.observadorTamanho) {
+      estado.observadorTamanho = new window.ResizeObserver(function () {
+        agendarPosicao();
+      });
+    }
+    var alvos = [];
+    if (estado.campo) alvos.push(estado.campo);
+    var detalhe = regiaoDoCompositorDetalhada();
+    if (detalhe.regiao) alvos.push(detalhe.regiao);
+    var anteriores = estado.alvosTamanho || [];
+    var mudou =
+      anteriores.length !== alvos.length ||
+      alvos.some(function (alvo, indice) {
+        return anteriores[indice] !== alvo;
+      });
+    if (!mudou) return;
+    anteriores.forEach(function (alvo) {
+      try {
+        estado.observadorTamanho.unobserve(alvo);
+      } catch (erro) {
+        /* alvo já descartado */
+      }
+    });
+    alvos.forEach(function (alvo) {
+      try {
+        estado.observadorTamanho.observe(alvo);
+      } catch (erro) {
+        /* elemento sem caixa observável */
+      }
+    });
+    estado.alvosTamanho = alvos;
   }
 
   function posicionar() {
@@ -2959,14 +3185,15 @@
       return;
     }
 
-    // A caixa de prompt precisa estar na janela. Sem esta checagem, um campo
+    // A área do compositor precisa estar na janela. Sem esta checagem, um campo
     // oculto ou fora da tela fazia o aviso ser empurrado para o rodapé.
-    var retangulo = estado.campo.getBoundingClientRect();
+    var area = areaInterativaDoCompositor();
     if (
-      retangulo.width < 40 ||
-      retangulo.height < 12 ||
-      retangulo.bottom <= 8 ||
-      retangulo.top >= window.innerHeight - 8
+      !area ||
+      area.width < 40 ||
+      area.height < 12 ||
+      area.bottom <= 8 ||
+      area.top >= window.innerHeight - 8
     ) {
       ocultarHost(true);
       return;
@@ -2977,28 +3204,40 @@
     // Define a largura antes de medir: o aviso acompanha a caixa de prompt de
     // cada IA, sem o limite fixo que fazia campos largos receberem um painel
     // estreito.
-    var largura = Math.min(Math.max(retangulo.width, 240), window.innerWidth - 16);
+    var largura = Math.min(Math.max(area.width, 240), window.innerWidth - 16);
     var esquerda = Math.min(
-      Math.max(retangulo.left, 8),
+      Math.max(area.left, 8),
       Math.max(window.innerWidth - largura - 8, 8),
     );
     estado.host.style.width = largura + "px";
     estado.host.style.left = esquerda + "px";
 
-    // Ancora pela base, sempre acima da caixa de prompt. Assim o aviso cresce
-    // para cima quando as detecções mudam e não desliza a cada análise. Nunca
-    // inverte para baixo do campo: em chats com compositor no rodapé, isso
-    // colocava o painel sobre a própria caixa de digitação.
-    var espacoAcima = Math.max(120, retangulo.top - 18);
+    // Posicionamento adaptativo: o aviso fica inteiramente acima ou abaixo do
+    // bloco do compositor, nunca sobre ele. Prefere o lado com espaço útil; se
+    // os dois forem pequenos (janela baixa), usa o maior e o painel rola por
+    // dentro, sem sair da janela.
+    var folga = 10;
+    var acima = Math.max(0, area.top - folga - 8);
+    var abaixo = Math.max(0, window.innerHeight - area.bottom - folga - 8);
+    var paraCima = acima >= ALTURA_MINIMA_AVISO || acima >= abaixo;
+    var espaco = paraCima ? acima : abaixo;
+    var teto = Math.min(Math.max(espaco, 48), window.innerHeight - 16);
+
     var painel = estado.raizBanner.firstElementChild;
     if (painel) {
-      painel.style.maxHeight = espacoAcima + "px";
+      painel.style.maxHeight = teto + "px";
       painel.style.overflowY = "auto";
     }
-    estado.host.style.maxHeight = espacoAcima + "px";
-    estado.host.style.bottom =
-      Math.max(8, window.innerHeight - retangulo.top + 10) + "px";
-    estado.host.style.top = "";
+    estado.host.style.maxHeight = teto + "px";
+    if (paraCima) {
+      // Ancorado pela base: o aviso cresce para cima e não desliza a cada
+      // análise. A borda de baixo fica `folga` px acima do compositor.
+      estado.host.style.top = "";
+      estado.host.style.bottom = Math.max(8, window.innerHeight - (area.top - folga)) + "px";
+    } else {
+      estado.host.style.bottom = "";
+      estado.host.style.top = Math.min(area.bottom + folga, window.innerHeight - 8) + "px";
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -3342,6 +3581,8 @@
   function bloquearPorAnexoPendente() {
     function processando() {
       return estado.anexos.some(function (anexo) {
+        // Item provisório ainda não faz parte da composição: não prende o envio.
+        if (anexo.provisorio) return false;
         return anexo.status === "lendo" || anexo.status === "analisando";
       });
     }
@@ -3596,10 +3837,12 @@
       }
     }
     if (arquivos.length > 0) {
-      // Colar um arquivo soma à composição: quem decide o que permanece é a
-      // presença no compositor, não o evento que trouxe o anexo.
+      // O evento de colagem não prova anexação: o arquivo só entra na
+      // composição quando a ferramenta o desenha (chip/miniatura). Nada é
+      // consumido aqui — sem preventDefault, sem stopPropagation —, então a
+      // colagem nativa do editor continua funcionando.
       arquivos.forEach(function (arquivo) {
-        tratarArquivo(arquivo, "colar");
+        tratarArquivo(arquivo, "colar", { provisorio: true });
       });
     }
 
@@ -3625,10 +3868,10 @@
     if (!estado.site || !monitoramentoAtivo() || !caminhoNaRegiaoDoCampo(evento)) return;
     var dados = evento.dataTransfer;
     if (!dados || !dados.files || dados.files.length === 0) return;
-    // Soltar um arquivo soma à composição; a remoção é decidida pela presença
-    // do anexo no compositor, não pelo evento que o trouxe.
+    // Soltar um arquivo também é intenção: vale se a ferramenta desenhar o
+    // anexo no compositor.
     Array.prototype.slice.call(dados.files).forEach(function (arquivo) {
-      tratarArquivo(arquivo, "soltar");
+      tratarArquivo(arquivo, "soltar", { provisorio: true });
     });
   }
 
@@ -3664,7 +3907,10 @@
       nome: arquivo.name || (tipo === "imagem" ? "imagem-anexada.png" : "documento.pdf"),
       tipo: tipo,
       via: via || "colar",
+      // Guardado para a extração, que pode acontecer depois da captura.
+      mime: String(arquivo.type || ""),
       status: "lendo",
+      fonte: null,
       deteccoes: [],
       erro: null,
       caracteres: 0,
@@ -3675,8 +3921,13 @@
       ancora: origem.ancora || null,
       rotuloVisual: origem.rotulo || "",
       assinaturaVisual: "",
-      presenca: "confirmada",
+      // Colagem e arraste são intenção, não prova: o item só entra na
+      // composição quando a ferramenta desenha o anexo (chip/miniatura).
+      provisorio: Boolean(origem.provisorio),
+      presenca: origem.provisorio ? "pendente" : "confirmada",
       faltas: 0,
+      faltasTardias: 0,
+      timerConfirmacao: null,
       cancelado: false,
     };
     estado.anexos.push(anexo);
@@ -3695,6 +3946,11 @@
     // extração não terminou, em vez de mostrar a classificação anterior.
     analisar();
     agendarReconciliacaoDeAnexos();
+    if (anexo.provisorio) {
+      // A plataforma precisa de um instante para desenhar o chip. A primeira
+      // leitura depois desse descanso decide se o arquivo foi anexado.
+      agendarConfirmacaoDeAnexo(anexo, DESCANSO_COLAGEM);
+    }
 
     if (arquivo.size > LIMITE_ARQUIVO) {
       anexo.status = "erro";
@@ -3753,102 +4009,149 @@
       }
       if (via !== "input") esquecerDigitalDescartada(anexo.digital);
 
-      anexo.status = "analisando";
-      analisar();
-
-      var concluido = false;
-      // PDF de várias páginas demora mais que uma imagem; o prazo acompanha o
-      // tipo, mas continua sendo um limite real — nunca sucesso presumido.
-      var prazo = setTimeout(
-        function () {
-          if (concluido) return;
-          concluido = true;
-          if (anexo.cancelado) return;
-          anexo.status = "erro";
-          anexo.erro = "tempo esgotado";
-          registrarDiagnostico("falha", {
-            tipo: tipo,
-            motivo: "timeout",
-            ms: Date.now() - inicio,
-          });
-          analisar();
-        },
-        tipo === "pdf" ? 40000 : 25000,
-      );
-
-      try {
-        chrome.runtime.sendMessage(
-          {
-            tipo: "EXTRAIR_ANEXO",
-            anexo: {
-              nome: anexo.nome,
-              tipo: tipo,
-              mime: arquivo.type || "",
-              dados: base64,
-            },
-          },
-          function (resposta) {
-            if (concluido) return;
-            concluido = true;
-            clearTimeout(prazo);
-            // Resultado de anexo que não pertence mais à composição é
-            // descartado: risco antigo não reaparece depois da remoção.
-            if (anexo.cancelado || estado.anexos.indexOf(anexo) < 0) {
-              registrarDiagnostico("descartado", { tipo: tipo, motivo: "fora da composição" });
-              return;
-            }
-            var duracao = Date.now() - inicio;
-            if (chrome.runtime.lastError) {
-              anexo.status = "erro";
-              anexo.erro = "extensão indisponível";
-              registrarDiagnostico("falha", { tipo: tipo, motivo: "contexto", ms: duracao });
-              analisar();
-              return;
-            }
-            if (!resposta || resposta.ok === false) {
-              anexo.status = "erro";
-              anexo.erro = (resposta && resposta.erro) || "falha ao ler";
-              registrarDiagnostico("falha", { tipo: tipo, motivo: anexo.erro, ms: duracao });
-              analisar();
-              return;
-            }
-
-            var texto = String(resposta.texto || "");
-            if (!texto.trim()) {
-              // Sem texto legível não é o mesmo que "sem dados sensíveis": a
-              // imagem pode conter informação que o OCR não reconheceu.
-              anexo.status = "vazio";
-              registrarDiagnostico("sem-texto", { tipo: tipo, ms: duracao });
-              analisar();
-              return;
-            }
-
-            var engine = motor();
-            anexo.deteccoes = engine
-              ? engine.analisarTexto(texto, estado.config.regras || []).deteccoes
-              : [];
-            anexo.caracteres = texto.length;
-            anexo.status = "pronto";
-            anexo.regrasDesatualizadas = false;
-            registrarDiagnostico("analisado", {
-              tipo: tipo,
-              ms: duracao,
-              deteccoes: anexo.deteccoes.length,
-            });
-            // O texto extraído é descartado aqui: só os metadados permanecem.
-            analisar();
-          },
-        );
-      } catch (erro) {
-        if (anexo.cancelado) return;
-        anexo.status = "erro";
-        anexo.erro = "extensão recarregada";
-        registrarDiagnostico("falha", { tipo: tipo, motivo: "envio" });
+      if (anexo.provisorio) {
+        // Bytes lidos, extração adiada: a análise local só começa quando a
+        // ferramenta desenha o anexo. Processar antes seria analisar um arquivo
+        // que pode nunca entrar na composição.
+        anexo.status = "aguardando";
+        anexo.fonte = arquivo;
         analisar();
+        return;
       }
+
+      iniciarExtracao(anexo, base64, inicio);
     };
     leitor.readAsDataURL(arquivo);
     return true;
+  }
+
+  /**
+   * Relê os bytes no instante da confirmação de presença e dispara a extração
+   * local. O File fica retido só até aqui: depois disso restam metadados.
+   */
+  function iniciarExtracaoDeArquivo(anexo) {
+    var arquivo = anexo.fonte;
+    if (!arquivo) return;
+    anexo.status = "lendo";
+    analisar();
+    var leitor = new FileReader();
+    leitor.onerror = function () {
+      if (anexo.cancelado) return;
+      anexo.status = "erro";
+      anexo.erro = "falha ao ler";
+      registrarDiagnostico("falha", { tipo: anexo.tipo, motivo: "leitura" });
+      analisar();
+    };
+    leitor.onload = function () {
+      if (anexo.cancelado) return;
+      var resultado = String(leitor.result || "");
+      var base64 = resultado.indexOf(",") >= 0 ? resultado.split(",")[1] : resultado;
+      iniciarExtracao(anexo, base64, Date.now());
+    };
+    leitor.readAsDataURL(arquivo);
+  }
+
+  /**
+   * Extração local (offscreen) de um anexo já capturado e confirmado na
+   * composição. Fica separada da captura porque um arquivo colado ou arrastado
+   * só chega aqui depois de a ferramenta desenhá-lo no compositor.
+   */
+  function iniciarExtracao(anexo, base64, inicio) {
+    var tipo = anexo.tipo;
+    anexo.fonte = null;
+    anexo.status = "analisando";
+    analisar();
+
+    var concluido = false;
+    // PDF de várias páginas demora mais que uma imagem; o prazo acompanha o
+    // tipo, mas continua sendo um limite real — nunca sucesso presumido.
+    var prazo = setTimeout(
+      function () {
+        if (concluido) return;
+        concluido = true;
+        if (anexo.cancelado) return;
+        anexo.status = "erro";
+        anexo.erro = "tempo esgotado";
+        registrarDiagnostico("falha", {
+          tipo: tipo,
+          motivo: "timeout",
+          ms: Date.now() - inicio,
+        });
+        analisar();
+      },
+      tipo === "pdf" ? 40000 : 25000,
+    );
+
+    try {
+      chrome.runtime.sendMessage(
+        {
+          tipo: "EXTRAIR_ANEXO",
+                      anexo: {
+              nome: anexo.nome,
+              tipo: tipo,
+              mime: anexo.mime || "",
+              dados: base64,
+            },
+        },
+        function (resposta) {
+          if (concluido) return;
+          concluido = true;
+          clearTimeout(prazo);
+          // Resultado de anexo que não pertence mais à composição é
+          // descartado: risco antigo não reaparece depois da remoção.
+          if (anexo.cancelado || estado.anexos.indexOf(anexo) < 0) {
+            registrarDiagnostico("descartado", { tipo: tipo, motivo: "fora da composição" });
+            return;
+          }
+          var duracao = Date.now() - inicio;
+          if (chrome.runtime.lastError) {
+            anexo.status = "erro";
+            anexo.erro = "extensão indisponível";
+            registrarDiagnostico("falha", { tipo: tipo, motivo: "contexto", ms: duracao });
+            analisar();
+            return;
+          }
+          if (!resposta || resposta.ok === false) {
+            anexo.status = "erro";
+            anexo.erro = (resposta && resposta.erro) || "falha ao ler";
+            registrarDiagnostico("falha", { tipo: tipo, motivo: anexo.erro, ms: duracao });
+            analisar();
+            return;
+          }
+
+          var texto = String(resposta.texto || "");
+          if (!texto.trim()) {
+            // Sem texto legível não é o mesmo que "sem dados sensíveis": a
+            // imagem pode conter informação que o OCR não reconheceu.
+            anexo.status = "vazio";
+            registrarDiagnostico("sem-texto", { tipo: tipo, ms: duracao });
+            analisar();
+            return;
+          }
+
+          var engine = motor();
+          anexo.deteccoes = engine
+            ? engine.analisarTexto(texto, estado.config.regras || []).deteccoes
+            : [];
+          anexo.caracteres = texto.length;
+          anexo.status = "pronto";
+          anexo.regrasDesatualizadas = false;
+          registrarDiagnostico("analisado", {
+            tipo: tipo,
+            ms: duracao,
+            deteccoes: anexo.deteccoes.length,
+          });
+          // O texto extraído é descartado aqui: só os metadados permanecem.
+          analisar();
+        },
+      );
+    } catch (erro) {
+      if (anexo.cancelado) return;
+      anexo.status = "erro";
+      anexo.erro = "extensão recarregada";
+      registrarDiagnostico("falha", { tipo: tipo, motivo: "envio" });
+      analisar();
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -3856,10 +4159,10 @@
   // -------------------------------------------------------------------------
   function calcularOrigem() {
     var temImagem = estado.anexos.some(function (anexo) {
-      return anexo.tipo === "imagem";
+      return !anexo.provisorio && anexo.tipo === "imagem";
     });
     var temPdf = estado.anexos.some(function (anexo) {
-      return anexo.tipo === "pdf";
+      return !anexo.provisorio && anexo.tipo === "pdf";
     });
     if (temImagem && temPdf) return "anexo";
     if (temImagem) return "imagem";

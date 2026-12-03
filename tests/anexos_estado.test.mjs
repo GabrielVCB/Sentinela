@@ -487,6 +487,9 @@ test("colar uma imagem não apaga o PDF já anexado", async () => {
   await ate(() => linhas(doc).length === 1, "o PDF deveria aparecer");
 
   colar(win, doc.getElementById("prompt"), [avaliarArquivo(win, "print.png", "image/png", "foto-1")]);
+  // A ferramenta aceita a colagem e desenha o chip: a imagem passa a integrar
+  // a composição (sem chip, ela nem chega a ser extraída).
+  desenharChipImagem(doc, "print-colado");
 
   await ate(() => eventos.extracoes.length === 2, "a imagem colada deveria ser extraída");
   await ate(() => linhas(doc).length === 2, "o PDF anterior continua na composição");
