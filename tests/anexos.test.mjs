@@ -429,15 +429,19 @@ test("Trocar um anexo por outro sem esvaziar o compositor descarta o risco antig
   assert.match(banner(doc), /CPF/);
   assert.match(banner(doc), /Imagem/);
 
-  // O anexo antigo precisa ter idade para não ser confundido com o recém
-  // escolhido (o chip do novo pode aparecer depois do File).
-  await esperar(3200);
+  // Uma leitura do vigia depois do chip desenhado: é ela que confirma que o
+  // anexo apareceu na interface e pode ser descartado quando sumir.
+  await esperar(1200);
 
   // O colaborador apaga a imagem e anexa o PDF no lugar. O compositor nunca
   // fica vazio: só a troca do item visível sinaliza a remoção.
+  // A ferramenta trunca o nome do PDF no chip ("sentinela_teste_docu…"): o
+  // File do input continua sendo a mesma identidade.
   chipAntigo.remove();
-  desenharChip(doc, "tokens.pdf");
-  escolher(win, entrada, [arquivo(win, "tokens.pdf", "application/pdf")]);
+  desenharChip(doc, "sentinela_teste_docu….pdf");
+  escolher(win, entrada, [
+    arquivo(win, "sentinela_teste_documento.pdf", "application/pdf"),
+  ]);
 
   await ate(
     () => banner(doc).includes("PDF") && !banner(doc).includes("Imagem"),
@@ -470,4 +474,77 @@ test("Anexo apagado não é recapturado pelo input que ainda guarda o arquivo", 
   await esperar(2500);
   assert.doesNotMatch(banner(doc), /PDF/, "o File retido no input não pode ressuscitar o anexo");
   assert.doesNotMatch(banner(doc), /Risco Alto/);
+});
+
+/** Chip como o ChatGPT desenha imagem: miniatura dentro do chip + nome. */
+function desenharChipComImagem(doc, nome, fonte) {
+  const chip = doc.createElement("div");
+  chip.className = "file-chip";
+  chip.dataset.largura = "140";
+  chip.dataset.altura = "32";
+  const miniatura = doc.createElement("img");
+  miniatura.setAttribute("src", fonte);
+  miniatura.setAttribute("alt", nome);
+  miniatura.dataset.largura = "48";
+  miniatura.dataset.altura = "48";
+  const rotulo = doc.createElement("span");
+  rotulo.textContent = nome;
+  chip.appendChild(miniatura);
+  chip.appendChild(rotulo);
+  doc.getElementById("chips").appendChild(chip);
+  return chip;
+}
+
+test("Uma imagem anexada conta uma vez, mesmo com chip, miniatura e File no input", async () => {
+  const { win, doc, eventos } = montarJanela("chatgpt.com", HTML_CHATGPT_ANEXOS);
+  await esperar(150);
+
+  escolher(win, doc.getElementById("anexo-chatgpt"), [
+    arquivo(win, "image.png", "image/png"),
+  ]);
+  desenharChipComImagem(doc, "image.png", "blob:https://chatgpt.com/miniatura-1");
+
+  await ate(() => banner(doc).includes("Risco Alto"), "a imagem deveria gerar risco");
+  // Duas leituras do vigia depois do chip desenhado: a contagem não pode subir.
+  await esperar(1500);
+
+  const mencoes = banner(doc).split("Imagem").length - 1;
+  assert.equal(mencoes, 1, "o mesmo anexo não pode aparecer duas vezes no aviso");
+  assert.equal(
+    eventos.extracoes,
+    1,
+    "o mesmo anexo não pode ser extraído duas vezes (chip + miniatura + File)",
+  );
+});
+
+test("Apagar a imagem e anexar a mesma de novo faz a análise voltar", async () => {
+  const { win, doc, eventos } = montarJanela("chatgpt.com", HTML_CHATGPT_ANEXOS);
+  await esperar(150);
+
+  const entrada = doc.getElementById("anexo-chatgpt");
+  escolher(win, entrada, [arquivo(win, "ficha.png", "image/png")]);
+  const chip = desenharChip(doc, "ficha.png");
+
+  await ate(() => banner(doc).includes("Risco Alto"), "a imagem deveria gerar risco");
+  assert.equal(eventos.extracoes, 1);
+  await esperar(1200);
+
+  // A ferramenta mantém o File no input depois de apagar o anexo.
+  chip.remove();
+  await ate(
+    () => !banner(doc).includes("Imagem"),
+    "a análise precisa sair junto com o anexo apagado",
+    6000,
+  );
+
+  // O mesmo arquivo anexado outra vez é analisado de novo, sem recuperar o
+  // estado antigo.
+  escolher(win, entrada, [arquivo(win, "ficha.png", "image/png")]);
+  desenharChip(doc, "ficha.png");
+  await ate(
+    () => banner(doc).includes("Imagem") && banner(doc).includes("Risco Alto"),
+    "o anexo reinserido precisa ser analisado novamente",
+    6000,
+  );
+  assert.equal(eventos.extracoes, 2, "reanexar o mesmo arquivo pede nova análise");
 });
