@@ -8,7 +8,7 @@
 
 Desenvolvido por **Gabriel Vera Cruz de Brito**
 
-Versão do servidor **5.0.5** · Extensão **5.0.5** para Chrome e Edge (Manifest V3) · Flask · PostgreSQL
+Versão do servidor **5.0.6** · Extensão **5.0.6** para Chrome e Edge (Manifest V3) · Flask · PostgreSQL
 
 [Baixar a extensão](./public/sentinela-extensao.zip)
 
@@ -140,9 +140,9 @@ O comportamento na interface segue o nível:
 | Baixo | O envio não é interrompido; havendo detecções, o alerta é registrado no momento do envio. |
 | Médio e alto | O envio é interceptado e o colaborador decide entre enviar mesmo assim ou cancelar. O Sentinela orienta; não impede a decisão. |
 
-Enquanto um print ou PDF ainda está sendo lido, o envio fica retido até a extração terminar. Com o monitoramento desligado no painel, a extensão não analisa, não avisa e não intercepta.
+Enquanto um print ou PDF ainda está sendo lido, o envio fica retido até a extração terminar. Se o anexo aparece no compositor mas os bytes não puderam ser obtidos, o envio espera até 10 s; depois disso o aviso declara **anexo não verificado** — nunca “sem risco” — e o colaborador decide. Falha ou timeout de OCR/PDF também aparece como não verificado, e um anexo não analisado não é somado como ausência de detecção. Com o monitoramento desligado no painel, a extensão não analisa, não avisa e não intercepta.
 
-Os testes cobrem o motor com 44 casos positivos e 44 negativos, um par por regra (`tests/precisao_regras.test.mjs`), casos adicionais de precisão e normalização (`tests/detectores.test.mjs` e `tests/revisao2.test.mjs`) e a integridade da matriz, do catálogo público e do catálogo de sites em Python (`tests/test_regras.py` e `tests/test_sites.py`): são 32 testes em Node e 10 em Python, executados no CI em push para a `main` e em pull requests.
+Os testes cobrem o motor com 44 casos positivos e 44 negativos, um par por regra (`tests/precisao_regras.test.mjs`), casos adicionais de precisão e normalização (`tests/detectores.test.mjs` e `tests/revisao2.test.mjs`), a captura de anexos com DOM e eventos simulados das quatro ferramentas (`tests/anexos.test.mjs`, jsdom) e a integridade da matriz, do catálogo público e do catálogo de sites em Python (`tests/test_regras.py` e `tests/test_sites.py`): são 40 testes em Node e 10 em Python, executados no CI em push para a `main` e em pull requests.
 
 ## Funcionamento da extensão
 
@@ -156,14 +156,26 @@ O aviso é renderizado em Shadow DOM, então o CSS da página não interfere nel
 
 O **popup** mostra o estado resumido da extensão (monitoramento, situação da conexão, departamento, colaborador, regras ativas e última sincronização), permite **Testar conexão** e abre as Opções. Ele também consulta a aba ativa e exibe um aviso quando a página é uma IA monitorada mas o campo de composição não foi identificado.
 
-### Localização do compositor (5.0.5)
+### Localização do compositor (5.0.6)
 
-Cada site de IA declara seus próprios seletores de campo e de botão de envio (`SITES`, em `extensao/content.js`, espelhado em `servidor/dados/sites.json`). Como esses DOMs mudam com frequência, a versão **5.0.5** tornou a localização do compositor tolerante a falhas:
+Cada site de IA declara seus próprios seletores de campo e de botão de envio (`SITES`, em `extensao/content.js`, espelhado em `servidor/dados/sites.json`). Como esses DOMs mudam com frequência, a versão **5.0.6** tornou a localização do compositor tolerante a falhas:
 
 - A visibilidade é medida subindo até oito ancestrais, e o primeiro ancestral oculto invalida o candidato — evita aceitar um editor com `0×0` dentro de um contêiner recolhido.
 - Quando nenhum seletor serve, uma reserva estrutural procura o botão de envio visível e sobe pelos ancestrais dele em busca do campo, inclusive dentro de Shadow DOM.
 - Se ainda assim houver mais de um candidato, a escolha usa pontuação (sinais de prompt, posição, visibilidade e tamanho) em vez de casos fixos.
 - Com o campo ausente, o console registra `[Sentinela] compositor não encontrado …` com a lista de áreas editáveis e o motivo de cada descarte, o que permite corrigir o seletor sem adivinhar.
+
+### Captura de imagens e PDFs (5.0.6)
+
+O anexo é capturado **no instante da seleção**, e não quando a ferramenta termina de desenhá-lo:
+
+- `change`, `paste` e `drop` são ouvidos na janela, em cada raiz de Shadow DOM aberta e em cada `input[type="file"]` descoberto. `change` não é um evento composto, então sem esse registro por raiz a seleção feita em um compositor dentro de Web Component (Copilot) nunca chegava ao Sentinela.
+- A varredura de inputs cobre o documento inteiro, não só o `<form>` do compositor: Gemini e outras ferramentas mantêm o input de arquivo fora da área de texto.
+- Anexos restaurados pela própria ferramenta continuam sendo recuperados do `File` do input ou da miniatura (`blob:`/`data:`) pelo canvas, com o mesmo OCR local.
+- Cada anexo tem estado próprio (`lendo`, `analisando`, `pronto`, `vazio`, `erro`) e um prazo real por tipo (25 s para imagem, 40 s para PDF). O resultado só é considerado concluído quando volta e é associado àquele anexo; o mesmo arquivo não passa duas vezes pelo OCR.
+- O anexo só é esquecido quando a inspeção do compositor confirma que não há mais nada anexado. Uma leitura inconclusiva (região desconhecida, DOM recriado) preserva o resultado já obtido.
+
+Diagnóstico sem conteúdo: com `diagnosticoAnexos` ligado em `chrome.storage.local`, o console mostra `[Sentinela][anexos]` com ferramenta, tipo, evento de captura, se o `File` foi obtido, estado, duração e motivo de falha. O mesmo anel de 60 eventos é devolvido pela mensagem `DIAGNOSTICO_ANEXOS`. Nenhum nome de arquivo, texto extraído ou URL entra nesses registros.
 
 Nas **Opções** o colaborador informa o código de conexão, o departamento (escolhido na lista devolvida pelo servidor) e o identificador do colaborador — os três obrigatórios para sincronizar — e usa **Testar conexão**. O departamento é guardado também pelo `id`, então renomear uma área no painel não desvincula quem já estava configurado. Os domínios de IAs adicionadas no painel são autorizados na mesma gravação, via permissões opcionais de host.
 

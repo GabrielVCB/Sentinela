@@ -8,13 +8,13 @@
   "theme_color": "#01986D",
   "icons": [
     {
-      "src": "/sentinela-logo.svg?v=5.0.5",
+      "src": "/sentinela-logo.svg?v=5.0.6",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any"
     },
     {
-      "src": "/favicon.png?v=5.0.5",
+      "src": "/favicon.png?v=5.0.6",
       "sizes": "64x64",
       "type": "image/png",
       "purpose": "any"

@@ -155,7 +155,7 @@ def _semear_demonstracao(uri: str) -> None:
                     f"dev-preview-{indice + 1}",
                     colaborador,
                     departamento,
-                    "5.0.5",
+                    "5.0.6",
                     (agora - timedelta(days=20)).isoformat(),
                     visto.isoformat(),
                 ),

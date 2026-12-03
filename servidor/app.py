@@ -62,10 +62,10 @@ import pdf
 import regras
 from demo.api import DEMO_BP
 
-VERSAO = "5.0.5"
+VERSAO = "5.0.6"
 # Este sufixo invalida o cache dos arquivos estáticos quando a interface muda
 # sem alterar a versão exibida do produto.
-VERSAO_ASSETS = "5.0.5"
+VERSAO_ASSETS = "5.0.6"
 LIMITE_SEM_SINAL_MINUTOS = 24 * 60
 RAIZ_PROJETO = Path(__file__).resolve().parent.parent
 # Repositório público exibido no rodapé da landing. Pode ser trocado por
@@ -194,7 +194,7 @@ db.inicializar_banco(ADMIN_USUARIO, ADMIN_SENHA)
 def variaveis_globais():
     """Deixa a versão disponível em todos os templates.
 
-    Ela entra no endereço dos arquivos estáticos (?v=5.0.5), então o navegador
+    Ela entra no endereço dos arquivos estáticos (?v=5.0.6), então o navegador
     não reaproveita um painel.js ou um CSS de uma publicação anterior.
     """
     return {"versao": VERSAO, "versao_assets": VERSAO_ASSETS}
