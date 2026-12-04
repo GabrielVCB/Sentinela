@@ -297,6 +297,10 @@
   var ALTURA_MINIMA_AVISO = 96;
   var DEBOUNCE = 250;
   var INTERVALO_VIGIA = 1000; // rede de segurança para editores que não avisam mudanças
+  // Tolerância para o editor sumir durante a re-criação do compositor. Curta o
+  // bastante para não manter um aviso de uma página que mudou, longa o
+  // bastante para cobrir o re-render que a plataforma faz ao anexar um arquivo.
+  var PRAZO_CAMPO_AUSENTE = 2500;
 
   var estado = {
     settings: CONFIGURACAO_PADRAO,
@@ -324,6 +328,13 @@
     colagem: null,
     colagemEm: null,
     anexos: [],
+    // Última caixa válida do compositor: mantém o aviso no lugar enquanto a
+    // ferramenta recria o editor ao anexar/remover um arquivo.
+    ultimaArea: null,
+    // Desde quando o compositor deixou de ser encontrado. Uma re-criação do
+    // editor não pode ser tratada como "a página perdeu o compositor" no
+    // primeiro quadro; só depois do prazo a ausência é confirmada.
+    campoAusenteDesde: 0,
     // Anexos desenhados no compositor cujos bytes ainda não chegaram.
     pendentesVisuais: [],
     // Miniaturas cuja captura local falhou: continuam contando como anexo.
@@ -336,6 +347,10 @@
     digestesDescartados: [],
     // Chips dispensados manualmente enquanto continuam desenhados.
     chipsDispensados: [],
+    // Chips que pertenciam à conversa anterior. Uma navegação SPA pode deixar
+    // o nó antigo no DOM por alguns instantes: ele não pode voltar a valer como
+    // anexo da conversa nova.
+    chipsHerdados: [],
     arquivosLidos: null,
     capturasEmCurso: [],
     reconciliacaoAgendada: false,
@@ -767,9 +782,14 @@
         },
         { once: true },
       );
+      // Miniatura ainda carregando não é falha de captura: devolve a pendência
+      // para a próxima leitura tentar de novo, em vez de marcar o anexo como
+      // "não verificado" por 20 s (era o caso da primeira pintura do Gemini).
       setTimeout(function () {
-        if (!imagem.complete || !imagem.naturalWidth) converter();
-      }, 1200);
+        if (imagem.complete && imagem.naturalWidth) converter();
+        else if (!imagem.complete) resolver({ pendente: true });
+        else resolver(null);
+      }, 4000);
     });
   }
 
@@ -950,6 +970,42 @@
    * enquanto o pai ainda pertence a um único anexo: uma faixa com dois chips
    * não pode virar um chip só.
    */
+  /**
+   * Miniatura de anexo: qualquer `img` visível no compositor, não apenas
+   * `blob:`/`data:`. O Gemini serve a prévia de uma imagem enviada por uma URL
+   * https do Google; restringir o seletor a blob/data deixava a imagem
+   * invisível para o Sentinela — o PDF (que tem nome) era analisado e a imagem
+   * não. Ícones dentro de botões/abas continuam fora.
+   */
+  function ehMiniaturaDeAnexo(imagem) {
+    if (!imagem || imagem.nodeType !== 1) return false;
+    if (String(imagem.tagName || "").toUpperCase() !== "IMG") return false;
+    var fonte = "";
+    try {
+      fonte = String(
+        imagem.currentSrc || imagem.src || imagem.getAttribute("src") || "",
+      );
+    } catch (erro) {
+      fonte = "";
+    }
+    if (!fonte) return false;
+    var caixa = medidas(imagem);
+    // Miniaturas podem estar dentro do botão que abre a prévia. Só descarta
+    // imagem pequena dentro de controle (ícone), nunca uma miniatura de anexo.
+    var minimo = 24;
+    try {
+      if (
+        typeof imagem.closest === "function" &&
+        imagem.closest("button, a, [role='button'], [role='menuitem'], [role='tab']")
+      ) {
+        minimo = 40;
+      }
+    } catch (erro) {
+      /* sem closest: usa o limite de miniatura */
+    }
+    return caixa.width >= minimo && caixa.height >= minimo;
+  }
+
   function chipDe(elemento, regiao) {
     var atual = elemento;
     var escolhido = elemento;
@@ -963,10 +1019,14 @@
       if (!(caixa.width > 0 && caixa.height > 0)) break;
       if (caixa.width > LARGURA_MAXIMA_CHIP || caixa.height > ALTURA_MAXIMA_CHIP) break;
       var imagens = 0;
+      var candidatas = [];
       try {
-        imagens = pai.querySelectorAll('img[src^="blob:"], img[src^="data:image"]').length;
+        candidatas = pai.querySelectorAll("img");
       } catch (erro) {
-        imagens = 0;
+        candidatas = [];
+      }
+      for (var indiceImagem = 0; indiceImagem < candidatas.length; indiceImagem++) {
+        if (ehMiniaturaDeAnexo(candidatas[indiceImagem])) imagens++;
       }
       // Parar antes de um contêiner que agrupa outro anexo: uma faixa com duas
       // miniaturas (ou dois nomes) não é o chip de nenhuma delas. Para uma
@@ -1096,6 +1156,9 @@
     function elegivel(elemento) {
       if (!elemento || elemento.nodeType !== 1) return false;
       if (elemento === estado.campo) return false;
+      // Desenho deixado pela conversa anterior (navegação SPA): pertence a outra
+      // composição até a ferramenta redesenhá-lo.
+      if ((estado.chipsHerdados || []).indexOf(elemento) >= 0) return false;
       // Um contêiner do editor, ou algo dentro dele, não é chip de anexo.
       if (estado.campo && contemElemento(elemento, estado.campo)) return false;
       if (estado.campo && contemElemento(estado.campo, elemento)) return false;
@@ -1106,12 +1169,11 @@
       return true;
     }
 
-    var miniaturas = consultarNaRegiao(regiao, 'img[src^="blob:"], img[src^="data:image"]');
+    var miniaturas = consultarNaRegiao(regiao, "img");
     for (var i = 0; i < miniaturas.length; i++) {
       var imagem = miniaturas[i];
       if (!elegivel(imagem)) continue;
-      var caixa = medidas(imagem);
-      if (caixa.width < 24 || caixa.height < 24) continue;
+      if (!ehMiniaturaDeAnexo(imagem)) continue;
       var contido = chipDe(imagem, regiao);
       entradas.push({
         elemento: imagem,
@@ -1366,6 +1428,9 @@
     estado.chipsDispensados = (estado.chipsDispensados || []).filter(function (elemento) {
       return elemento && elemento.isConnected;
     });
+    estado.chipsHerdados = (estado.chipsHerdados || []).filter(function (elemento) {
+      return elemento && elemento.isConnected;
+    });
 
     var detalhe = regiaoDoCompositorDetalhada();
     var regiao = detalhe.regiao;
@@ -1455,9 +1520,23 @@
       }
 
       if (!detalhe.confiavel) return;
-      if (!anexo.ancora) return;
-      if (faltas < 2) return;
-      soltarAnexo(anexo, "chip ausente");
+      if (anexo.ancora) {
+        if (faltas < 2) return;
+      } else {
+        // Sem âncora viva não existe prova de presença. Depois de três
+        // leituras confiáveis e sem nenhuma entrada compatível livre — o
+        // `casarAnexo` já teria ligado uma —, o arquivo não está mais
+        // desenhado. Antes disso o resultado não pode continuar no aviso:
+        // era assim que o risco de um PDF removido ficava preso quando o chip
+        // nunca chegou a ser reconhecido.
+        if (faltas < 3) {
+          if (faltas === 1) agendarConfirmacaoDeAnexo(anexo, 500);
+          return;
+        }
+        if (Date.now() - (anexo.criadoEm || 0) < 1500) return;
+        if (anexo.status === "lendo" || anexo.status === "analisando") return;
+      }
+      soltarAnexo(anexo, anexo.ancora ? "chip ausente" : "sem representação visual");
       removidos++;
     });
 
@@ -1497,9 +1576,10 @@
     for (var i = 0; i < entradas.length; i++) {
       if (usadas[i]) continue;
       if (estado.chipsDispensados.indexOf(entradas[i].elemento) >= 0) continue;
-      // A miniatura normalmente entrega os bytes. Se a captura falhou, o chip
-      // continua contando: vira pendência e depois "não verificado".
-      if (entradas[i].imagem && !previewFalhou(origemDaEntrada(entradas[i]))) continue;
+      // Toda representação ainda sem item é pendência real: a miniatura em
+      // captura, a captura que falhou e o chip cujos bytes nunca chegaram.
+      // Esperar a falha para declarar a pendência deixava um arquivo
+      // desenhado invisível no aviso ("nenhuma detecção") durante a leitura.
       var chave = chaveDaPresenca(entradas[i]);
       var desde = agora;
       for (var k = 0; k < anteriores.length; k++) {
@@ -1606,6 +1686,10 @@
       estado.capturasEmCurso = estado.capturasEmCurso.filter(function (atual) {
         return atual !== registro;
       });
+      // Ainda carregando: a próxima reconciliação tenta de novo, sem declarar
+      // falha nem perder a vaga da miniatura.
+      if (blob && blob.pendente) return;
+      if (!entrada.elemento || !entrada.elemento.isConnected) return;
       if (!blob || !blob.size || blob.size > LIMITE_ARQUIVO) {
         // O chip continua na tela sem bytes: a composição não pode fingir que
         // esse arquivo não existe.
@@ -2366,6 +2450,12 @@
     // não limpa os anexos — é o que permite analisar texto + imagem juntos.
     if (estado.urlAtual !== location.href) {
       estado.urlAtual = location.href;
+      var anterior = regiaoDoCompositorDetalhada();
+      estado.chipsHerdados = anterior.regiao
+        ? levantarAnexosVisiveis(anterior.regiao).map(function (entrada) {
+            return entrada.elemento;
+          })
+        : [];
       estado.anexos = [];
       estado.colagem = null;
       estado.colagemEm = null;
@@ -2440,12 +2530,30 @@
     if (!porBotaoDeEnvio && escolhido && !campoValido(escolhido)) escolhido = null;
 
     if (!escolhido) {
+      // ChatGPT, Gemini e Claude recriam o compositor ao anexar um arquivo.
+      // Durante essa troca o campo some por alguns quadros: declarar ausência
+      // na primeira leitura escondia o aviso e o fazia reaparecer com o mesmo
+      // arquivo ainda anexado. Só perde o campo depois de leituras seguidas
+      // (o vigia de 1,5 s garante o espaçamento).
+      if (!estado.campo) {
+        informarEstadoCampo(false);
+        diagnosticarCampoAusente();
+        agendarPosicao();
+        return;
+      }
+      if (!estado.campoAusenteDesde) estado.campoAusenteDesde = Date.now();
+      if (Date.now() - estado.campoAusenteDesde < PRAZO_CAMPO_AUSENTE) {
+        agendarPosicao();
+        return;
+      }
       estado.campo = null;
+      estado.campoAusenteDesde = 0;
       informarEstadoCampo(false);
       diagnosticarCampoAusente();
       agendarPosicao();
       return;
     }
+    estado.campoAusenteDesde = 0;
     // O compositor muda de altura sozinho (chips, quebras de linha, anexos).
     observarTamanhoDoCompositor();
 
@@ -2512,6 +2620,11 @@
   }
 
   function lerTexto() {
+    // Sem campo (ou com o campo fora do documento durante uma re-criação do
+    // compositor) o texto conhecido é o último lido da composição. Devolver
+    // "" aqui apagava os riscos do texto e pintava "sem detecção" por um
+    // instante, sem que o colaborador tivesse apagado nada.
+    if (!estado.campo || !estado.campo.isConnected) return estado.textoAnalisado || "";
     return textoDoElemento(estado.campo);
   }
 
@@ -2540,6 +2653,8 @@
   function agendarLimpezaDePromptVazio() {
     clearTimeout(estado.limpandoPrompt);
     estado.limpandoPrompt = null;
+    // Compositor recriado: não há como afirmar que o prompt foi esvaziado.
+    if (!estado.campo || !estado.campo.isConnected) return;
     if (lerTexto().trim()) return;
     estado.limpandoPrompt = setTimeout(function () {
       estado.limpandoPrompt = null;
@@ -2609,10 +2724,17 @@
     var anexosNaComposicao = estado.anexos.filter(function (anexo) {
       return !anexo.provisorio;
     });
+    // Colagem/arraste ainda não é composição, mas é uma operação pendente de
+    // verdade: enquanto a ferramenta não desenha o chip, o aviso precisa dizer
+    // "analisando", nunca "nenhuma detecção".
+    var provisorios = estado.anexos.filter(function (anexo) {
+      return anexo.provisorio && anexo.status !== "erro";
+    });
 
     if (
       !texto.trim() &&
       anexosNaComposicao.length === 0 &&
+      provisorios.length === 0 &&
       !estado.anexoNaoVerificado &&
       !estado.anexosPendentesDesde
     ) {
@@ -2645,7 +2767,7 @@
     // Separa "analisado sem detecções" de "não foi possível analisar": o
     // aviso não pode tratar as duas coisas como o mesmo resultado.
     var naoVerificados = 0;
-    var pendentes = 0;
+    var pendentes = provisorios.length;
     var regrasAntigas = 0;
     anexosNaComposicao.forEach(function (anexo) {
       if (anexo.regrasDesatualizadas) regrasAntigas++;
@@ -2923,7 +3045,10 @@
 
   function deveMostrarBanner() {
     if (estado.bannerOculto) return false;
-    if (!estado.campo || !estado.campo.isConnected) return false;
+    // Um campo momentaneamente fora do documento (re-criação do compositor)
+    // não é composição vazia: o aviso continua valendo até a ausência ser
+    // confirmada por leituras seguidas em `localizarCampo`.
+    if (!estado.campo) return false;
     if (!monitoramentoAtivo()) return false;
     var temAnexo =
       estado.anexos.length > 0 ||
@@ -3372,9 +3497,16 @@
       area.bottom <= 8 ||
       area.top >= window.innerHeight - 8
     ) {
-      ocultarHost(true);
-      return;
+      // O campo existe mas está sendo redesenhado: mantém a última posição
+      // conhecida em vez de sumir e voltar com o arquivo ainda anexado.
+      if (estado.campo && estado.ultimaArea && deveMostrarBanner()) {
+        area = estado.ultimaArea;
+      } else {
+        ocultarHost(true);
+        return;
+      }
     }
+    estado.ultimaArea = area;
 
     estado.host.style.display = "block";
 
@@ -4234,6 +4366,9 @@
    * só chega aqui depois de a ferramenta desenhá-lo no compositor.
    */
   function iniciarExtracao(anexo, base64, inicio) {
+    // Resultado de um arquivo que já saiu da composição não pode iniciar
+    // trabalho nem voltar ao aviso.
+    if (!anexo || anexo.cancelado || estado.anexos.indexOf(anexo) < 0) return;
     var tipo = anexo.tipo;
     anexo.fonte = null;
     anexo.status = "analisando";
