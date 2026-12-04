@@ -144,7 +144,7 @@ export function montarJanela(host, html, opcoes = {}) {
   doc.body.innerHTML = html;
   if (typeof opcoes.montar === "function") opcoes.montar(doc, win);
   win.eval(DETECTORES);
-  win.eval(CONTENT);
+  win.eval(opcoes.content || CONTENT);
   return { dom, win, doc, eventos };
 }
 
@@ -164,6 +164,17 @@ export function colar(win, alvo, arquivos, texto = "") {
     value: { files: arquivos, items: [], getData: () => texto },
   });
   alvo.dispatchEvent(evento);
+  return evento;
+}
+
+/** Solta arquivos no compositor, como o drag-and-drop nativo. */
+export function soltar(win, alvo, arquivos) {
+  const evento = new win.Event("drop", { bubbles: true, cancelable: true, composed: true });
+  Object.defineProperty(evento, "dataTransfer", {
+    value: { files: arquivos, items: [], types: ["Files"] },
+  });
+  alvo.dispatchEvent(evento);
+  return evento;
 }
 
 export function banner(doc) {
