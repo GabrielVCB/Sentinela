@@ -168,9 +168,24 @@ Cada site de IA declara seus próprios seletores de campo e de botão de envio (
 Um único gerenciador central representa a composição atual; não existe histórico acumulativo.
 
 - O adaptador lê o DOM do compositor e descreve um item por anexo lógico: miniatura e nome do mesmo arquivo são uma coisa só; dois chips são dois anexos. O cartão é a unidade de identidade: uma segunda imagem no mesmo cartão (prévia ampliada) e a prévia da primeira página de um PDF são representações do anexo já registrado, nunca arquivos novos.
-Um cartão pode desenhar a miniatura e o nome em ramos irmãos (ChatGPT). O cartão real é o ancestral que tem exatamente uma imagem e exatamente um nome — uma faixa com dois chips tem duas representações e nunca absorve o cartão de um deles.
+Um cartão pode desenhar a miniatura e o nome em ramos irmãos (ChatGPT). O cartão real é o ancestral que tem exatamente um nome de arquivo **e um único controle de remover** — a faixa com dois chips tem dois botões e nunca absorve o cartão de um deles.
 
-A análise tem prazo real por tipo (25 s imagem, 40 s PDF) e um vigia independente: se a resposta nunca chegar, o anexo termina em falha declarada ("tempo esgotado"), nunca em "analisando…".
+#### Adaptadores por plataforma
+
+O núcleo (contagem, risco, remoção, análise) é um só. Cada ferramenta tem um **adaptador** próprio, que descreve apenas a integração:
+
+| Integração | O que o adaptador resolve |
+| --- | --- |
+| ChatGPT | Nome do arquivo em ramo irmão da miniatura: o tipo vem do cartão (nome + um remover), então a prévia de PDF não vira um segundo anexo. |
+| Gemini | Faixa de anexos desenhada fora do bloco do editor e bytes da prévia servida por `https` (canvas contaminado não serve): tenta a própria URL da imagem e, se falhar, o canvas; sem bytes, o anexo termina em **não verificado**, nunca em silêncio. |
+| Claude | Referência funcional: miniatura, nome e remover no mesmo cartão. Não usa desvio nenhum. |
+| Copilot | Faixa em portal/Shadow DOM: entra na região lida e na área protegida do aviso; leitura de bytes presa termina em falha declarada. |
+
+O contrato é `regioesDeAnexos`, `ajustarObservacao`, `bytesDaMiniatura` e `protegerAlemDaRegiao` (além de `id`, `nome` e `hosts`). Nenhum adaptador classifica risco, conta anexos ou decide remoção; nenhum ponto do núcleo conhece seletor de plataforma. Uma ferramenta nova é um objeto na lista `ADAPTADORES`.
+
+Um segundo sintoma de duplicação foi corrigido junto: a prévia de um PDF (uma `<img>` com tipo `pdf`) não pode ser capturada como imagem enquanto o PDF ainda não tem registro. Ela fica como pendência e é vinculada ao registro do PDF.
+
+A análise tem prazo real por tipo (25 s imagem, 40 s PDF) e dois vigias com relógio próprio, independentes do DOM: análise sem resposta e leitura de bytes sem fim (20 s) terminam em falha declarada ("tempo esgotado"), nunca em "analisando…" ou "lendo…".
 
 O diagnóstico traz também o **censo do compositor**: quantas `<img>` a região lida contém (tamanho, esquema da URL — só `data`, `blob` ou `http`, nunca a URL), quantos nomes de arquivo foram reconhecidos e quais elementos com cara de prévia ficaram **fora** da região lida. É o que responde "por que este anexo não foi visto?" sem expor conteúdo.
 
@@ -180,9 +195,9 @@ O diagnóstico traz também o **censo do compositor**: quantas `<img>` a região
 - Remover o arquivo pelo controle nativo da ferramenta retira o registro e suas detecções assim que a faixa de anexos mostra menos itens do que registros. Um re-render que troca o nó, o nome ou a URL da miniatura mantém a contagem e **não** descarta resultado nenhum; a nova representação é religada ao mesmo registro. Um resultado atrasado da extração é descartado pela identidade da operação e pela presença do registro na composição. O aviso não tem botão de exclusão de anexo.
 - O aviso é posicionado acima ou abaixo da área interativa do compositor, que inclui miniaturas, chips, o botão nativo de remover e o envio; ele nunca cobre a composição.
 
-O build de diagnóstico aparece no popup ("Diagnóstico de anexos") e no console ao carregar a página (`[Sentinela] anexos · build 5.0.6-fix3`). O botão **Copiar diagnóstico** do popup recolhe o anel de eventos da aba ativa e copia o JSON — sem depender do console de desenvolvedor.
+O build de diagnóstico aparece no popup ("Diagnóstico de anexos") e no console ao carregar a página (`[Sentinela] anexos · build 5.0.6-fix4`); a resposta de `DIAGNOSTICO_ANEXOS` traz também o `adaptador` em uso. O botão **Copiar diagnóstico** do popup recolhe o anel de eventos da aba ativa e copia o JSON — sem depender do console de desenvolvedor.
 
-Diagnóstico sem conteúdo: com `diagnosticoAnexos` ligado em `chrome.storage.local`, o console mostra `[Sentinela][anexos]` com ferramenta, identificador técnico do anexo, tipo, estado anterior e novo, operação, geração da composição, motivo da transição e duração. As transições usam nomes estáveis — `ATTACH_DETECTED`, `FILE_CAPTURED`, `ANALYSIS_STARTED`, `ANALYSIS_COMPLETED`, `RESULT_APPLIED`, `RESULT_DISCARDED`, `ANALYSIS_FAILED` e `ATTACHMENT_REMOVED` —, e o mesmo anel de 200 eventos é devolvido pela mensagem `DIAGNOSTICO_ANEXOS`. Nenhum nome de arquivo, texto extraído, prompt ou URL entra nesses registros.
+Diagnóstico sem conteúdo: com `diagnosticoAnexos` ligado em `chrome.storage.local`, o console mostra `[Sentinela][anexos]` com ferramenta, identificador técnico do anexo, tipo, estado anterior e novo, operação, geração da composição, motivo da transição e duração. As transições usam nomes estáveis — `ATTACH_DETECTED`, `FILE_CAPTURED`, `ANALYSIS_STARTED`, `ANALYSIS_COMPLETED`, `RESULT_APPLIED`, `RESULT_DISCARDED`, `ANALYSIS_FAILED` e `ATTACHMENT_REMOVED` —, além dos eventos da integração (`PREVIA_HTTP`, `REGIAO_ADAPTADOR`, `OBSERVACAO_AJUSTADA`, `BYTES_ESTRATEGIA`), e o mesmo anel de 200 eventos é devolvido pela mensagem `DIAGNOSTICO_ANEXOS`. Nenhum nome de arquivo, texto extraído, prompt ou URL entra nesses registros.
 
 Nas **Opções** o colaborador informa o código de conexão, o departamento (escolhido na lista devolvida pelo servidor) e o identificador do colaborador — os três obrigatórios para sincronizar — e usa **Testar conexão**. O departamento é guardado também pelo `id`, então renomear uma área no painel não desvincula quem já estava configurado. Os domínios de IAs adicionadas no painel são autorizados na mesma gravação, via permissões opcionais de host.
 

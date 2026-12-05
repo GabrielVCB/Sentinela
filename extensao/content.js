@@ -701,6 +701,10 @@
     // "input" na janela. Este vigia compara o texto a cada 1 s; o evento
     // input/MutationObserver continua sendo o caminho rápido.
     estado.vigias.push(setInterval(vigiarTexto, INTERVALO_VIGIA));
+    // Relógio próprio das operações de anexo: encerra leitura/análise em
+    // estado explícito mesmo quando o compositor não é reconhecido (era o
+    // "analisando…" eterno do Copilot). Não depende do DOM.
+    estado.vigias.push(setInterval(vigiarOperacoesDeAnexo, INTERVALO_VIGIA_OPERACOES));
     window.addEventListener("resize", agendarPosicao, { passive: true });
     window.addEventListener("scroll", agendarPosicao, { passive: true });
     // Foco/visibilidade já são tratados por `iniciarAtualizacaoAoVivo`, que
@@ -794,6 +798,253 @@
   }
 
   // -------------------------------------------------------------------------
+  // Integrações por plataforma (adaptadores)
+  // -------------------------------------------------------------------------
+  //
+  // CONTRATO COMUM. O adaptador descreve COMO a interface da ferramenta
+  // desenha e entrega os anexos; ele nunca conta anexos, classifica risco,
+  // guarda resultado ou decide remoção — isso é do gerenciador central, que é
+  // o mesmo para todas as ferramentas.
+  //
+  //   id, nome, hosts
+  //     identidade da integração; `hosts` é só a reserva quando o catálogo
+  //     do servidor ainda não trouxe o `id` do site.
+  //   regioesDeAnexos(detalhe) -> Element[]
+  //     faixas desenhadas FORA do contêiner reconhecido do compositor
+  //     (portal de prévia). Vazio quando a faixa está dentro da região.
+  //   ajustarObservacao(observacao, contexto) -> {tipo, rotulo} | null
+  //     o desenho esconde o tipo real do arquivo (nome em ramo irmão).
+  //     Não altera contagem: só corrige tipo/rótulo da representação.
+  //   bytesDaMiniatura(imagem) -> Promise<Blob|null> | null
+  //     caminho de bytes próprio da ferramenta; `null` usa o canvas genérico.
+  //   protegerAlemDaRegiao(unir, detalhe)
+  //     retângulos que o aviso não pode cobrir (miniaturas, chips, remover).
+  //
+  // Um adaptador novo é um objeto desta lista. Nenhum outro ponto do núcleo
+  // conhece seletor de ChatGPT, Gemini, Claude ou Copilot.
+
+  /**
+   * Faixas de anexo desenhadas em portal, perto do compositor. Usada pelos
+   * adaptadores cuja ferramenta desenha a prévia fora do contêiner do editor
+   * (Gemini e Copilot). O filtro de proximidade evita tratar um painel da
+   * conversa como faixa de anexos.
+   */
+  function faixasDeAnexoProximas(detalhe) {
+    var campo = estado.campo;
+    if (!campo || !campo.isConnected) return [];
+    var area = campo.getBoundingClientRect();
+    if (!(area.width > 0 && area.height > 0)) return [];
+    var raiz = campo.getRootNode ? campo.getRootNode() : document;
+    var candidatos = [];
+    try {
+      candidatos = Array.prototype.slice.call(
+        raiz.querySelectorAll(
+          "[class*='attachment' i], [class*='file-preview' i], [class*='upload-preview' i], [data-testid*='attachment' i], [data-test-id*='attachment' i]",
+        ),
+      );
+    } catch (erro) {
+      candidatos = [];
+    }
+    var faixas = [];
+    for (var i = 0; i < candidatos.length && faixas.length < 3; i++) {
+      var no = candidatos[i];
+      if (!no || no.nodeType !== 1 || !no.isConnected) continue;
+      if (detalhe && detalhe.regiao && contemElemento(detalhe.regiao, no)) continue;
+      if (!elementoVisivel(no)) continue;
+      var caixa = medidas(no);
+      if (!(caixa.width > 0 && caixa.height > 0)) continue;
+      if (caixa.height > window.innerHeight * 0.4) continue;
+      if (caixa.width > Math.max(area.width * 1.5, 480)) continue;
+      if (caixa.bottom < area.top - 320 || caixa.top > area.bottom + 160) continue;
+      if (caixa.right < area.left - 40 || caixa.left > area.right + 40) continue;
+      faixas.push(no);
+    }
+    return faixas;
+  }
+
+  /**
+   * Bytes de uma prévia servida por http(s). O `fetch` da página costuma
+   * recusar por CORS; nesse caso devolve `null` e o caminho genérico (canvas)
+   * assume. Não é uma requisição ao servidor do Sentinela: é a própria imagem
+   * que a ferramenta já carregou na aba.
+   */
+  function buscarBytesDaImagem(url) {
+    if (typeof fetch !== "function" || !url) return Promise.resolve(null);
+    var pedido;
+    try {
+      pedido = fetch(url, { credentials: "omit", cache: "force-cache", mode: "cors" });
+    } catch (erro) {
+      return Promise.resolve(null);
+    }
+    return Promise.resolve(pedido)
+      .then(function (resposta) {
+        if (!resposta || !resposta.ok) return null;
+        var tipo = "";
+        try {
+          tipo = String(resposta.headers && resposta.headers.get ? resposta.headers.get("content-type") : "");
+        } catch (erro) {
+          tipo = "";
+        }
+        if (tipo && tipo.indexOf("image/") !== 0) return null;
+        return resposta.blob();
+      })
+      .then(function (blob) {
+        if (!blob || !blob.size || blob.size > LIMITE_ARQUIVO) {
+          registrarDiagnostico("PREVIA_HTTP", { ok: false, motivo: "sem bytes utilizáveis" });
+          return null;
+        }
+        registrarDiagnostico("PREVIA_HTTP", { ok: true, bytes: blob.size });
+        return blob;
+      })
+      .catch(function () {
+        registrarDiagnostico("PREVIA_HTTP", { ok: false, motivo: "origem recusou a leitura" });
+        return null;
+      });
+  }
+
+  var ADAPTADOR_PADRAO = {
+    id: "generico",
+    nome: "Genérico",
+    regioesDeAnexos: function () {
+      return [];
+    },
+    ajustarObservacao: function () {
+      return null;
+    },
+    bytesDaMiniatura: function () {
+      return null;
+    },
+    protegerAlemDaRegiao: function () {},
+  };
+
+  var ADAPTADORES = [
+    {
+      id: "chatgpt",
+      nome: "ChatGPT",
+      hosts: ["chatgpt.com", "chat.openai.com"],
+      /**
+       * ChatGPT — miniatura e nome em ramos irmãos.
+       *
+       * O cartão real é `div.attachment > (div.thumb > img) + (div.info >
+       * span[nome]) + button[remover]`. O nome não está no cartão da imagem,
+       * então a prévia da primeira página de um PDF era lida como "imagem",
+       * não casava com o registro do PDF e virava um segundo anexo — a
+       * duplicação observada nos testes reais.
+       *
+       * O cartão é reconhecido por DOIS sinais juntos: um único nome de
+       * arquivo e UM único controle de remover. A faixa com dois chips tem
+       * dois botões e nunca é tomada por cartão, então uma imagem real ao lado
+       * de um PDF não é absorvida.
+       */
+      ajustarObservacao: function (observacao, contexto) {
+        if (!observacao || observacao.tipo !== "imagem") return null;
+        var regiao = contexto && contexto.regiao;
+        var no = observacao.elemento;
+        for (var passos = 0; passos < 3; passos++) {
+          var pai = paiNoDom(no);
+          if (!pai || pai.nodeType !== 1 || pai === regiao) return null;
+          if (!contemElemento(regiao, pai)) return null;
+          if (estado.campo && (contemElemento(pai, estado.campo) || contemElemento(estado.campo, pai))) {
+            return null;
+          }
+          var caixa = medidas(pai);
+          if (caixa.width > LARGURA_MAXIMA_CHIP || caixa.height > ALTURA_MAXIMA_CHIP) return null;
+          var nomes = nomesDentro(pai);
+          var botoes = 0;
+          try {
+            botoes = pai.querySelectorAll(
+              "button, [role='button'], [aria-label*='remove' i], [aria-label*='remover' i]",
+            ).length;
+          } catch (erro) {
+            botoes = 0;
+          }
+          if (nomes.length === 1 && botoes === 1) {
+            var tipo = tipoDoRotulo(nomes[0].rotulo);
+            if (tipo === "imagem" || tipo === "arquivo") return null;
+            return { tipo: tipo, rotulo: nomes[0].rotulo, motivo: "nome do cartão em ramo irmão" };
+          }
+          if (nomes.length > 1 || botoes > 1) return null;
+          no = pai;
+        }
+        return null;
+      },
+    },
+    {
+      id: "gemini",
+      nome: "Gemini",
+      hosts: ["gemini.google.com"],
+      /** A faixa pode ser desenhada fora do bloco reconhecido do editor. */
+      regioesDeAnexos: function (detalhe) {
+        return faixasDeAnexoProximas(detalhe);
+      },
+      /**
+       * Gemini — prévia em https do Google.
+       *
+       * A miniatura é servida por `lh3.googleusercontent.com`. Desenhá-la em
+       * canvas contamina o canvas (origem cruzada) e `toBlob` falha sempre,
+       * então a imagem ficava "não verificada" apesar de estar anexada. O
+       * caminho de bytes da integração tenta a própria URL da prévia antes de
+       * cair no canvas.
+       */
+      bytesDaMiniatura: function (imagem) {
+        var fonte = origemDaImagem(imagem);
+        if (!/^https?:/i.test(fonte)) return null;
+        return buscarBytesDaImagem(fonte);
+      },
+      protegerAlemDaRegiao: function (unir, detalhe) {
+        var faixas = faixasDeAnexoProximas(detalhe);
+        for (var i = 0; i < faixas.length; i++) unir(medidas(faixas[i]));
+      },
+    },
+    {
+      id: "claude",
+      nome: "Claude",
+      hosts: ["claude.ai"],
+      // Referência funcional: miniatura, nome e remover no mesmo cartão. O
+      // adaptador não precisa de nenhum desvio; existe para deixar explícito
+      // que o comportamento é intencional, não acidente do núcleo.
+    },
+    {
+      id: "copilot",
+      nome: "Copilot",
+      hosts: ["copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.com"],
+      /** A faixa fica em portal próprio, dentro do Shadow DOM do compositor. */
+      regioesDeAnexos: function (detalhe) {
+        return faixasDeAnexoProximas(detalhe);
+      },
+      /**
+       * Copilot — o aviso não pode cobrir a faixa de anexos.
+       *
+       * A faixa é desenhada acima do editor, às vezes fora do contêiner
+       * reconhecido. Ela entra na área protegida mesmo fora da região lida, e
+       * o posicionamento é recalculado a cada mudança de altura do compositor.
+       */
+      protegerAlemDaRegiao: function (unir, detalhe) {
+        var faixas = faixasDeAnexoProximas(detalhe);
+        for (var i = 0; i < faixas.length; i++) unir(medidas(faixas[i]));
+      },
+    },
+  ];
+
+  /**
+   * Adaptador da ferramenta aberta. O `id` vem do catálogo do servidor; os
+   * hosts são só a reserva para quando o catálogo ainda não chegou.
+   */
+  function adaptadorAtual() {
+    var site = estado.site;
+    var chaves = [site ? String(site.id || "") : "", hostNormalizado()];
+    for (var i = 0; i < ADAPTADORES.length; i++) {
+      var adaptador = ADAPTADORES[i];
+      for (var c = 0; c < chaves.length; c++) {
+        if (!chaves[c]) continue;
+        if (adaptador.id === chaves[c]) return adaptador;
+        if (adaptador.hosts && adaptador.hosts.indexOf(chaves[c]) >= 0) return adaptador;
+      }
+    }
+    return ADAPTADOR_PADRAO;
+  }
+
+  // -------------------------------------------------------------------------
   // Anexos: gerenciador central da composição atual
   // -------------------------------------------------------------------------
   //
@@ -846,8 +1097,14 @@
   var PRAZO_ANEXO_NAO_DESENHADO = 6000;
   // Etiqueta do build de diagnóstico. Não altera comportamento: serve para
   // confirmar, no navegador, que o código em execução é o deste arquivo.
-  var DIAG_BUILD = "5.0.6-fix3";
+  var DIAG_BUILD = "5.0.6-fix4";
   var INTERVALO_NOVA_CAPTURA = 20000;
+  // Leitura de bytes sem fim (FileReader travado, arquivo preso, aba suspensa).
+  // O vigia de operações encerra em falha declarada, nunca em "lendo…".
+  var PRAZO_LEITURA_BYTES = 20000;
+  // Relógio próprio do vigia de operações: não depende do DOM nem do
+  // sincronizador do compositor (que só roda com o campo reconhecido).
+  var INTERVALO_VIGIA_OPERACOES = 2000;
 
   var composicao = {
     // Muda quando a composição inteira é substituída (nova conversa). Um
@@ -862,6 +1119,8 @@
     // Identidade opaca de elementos (hash do caminho de tags + índice).
     idsVisuais: null,
     representacoesVistas: {},
+    ajustesVistos: {},
+    ultimaMarcaRegiao: "",
     ultimaAssinaturaDiagnostico: "",
     regiaoConfiavel: false,
     herdados: [],
@@ -1335,6 +1594,91 @@
         observacoes[o].elemento,
         observacoes[o].tipo + "|" + normalizarRotulo(observacoes[o].rotulo),
       );
+    }
+
+    // A integração pode corrigir tipo/rótulo quando o desenho da ferramenta
+    // esconde o arquivo real (ChatGPT: nome em ramo irmão). É só correção da
+    // REPRESENTAÇÃO: contagem, risco e remoção continuam no gerenciador.
+    var adaptador = adaptadorAtual();
+    if (adaptador && typeof adaptador.ajustarObservacao === "function") {
+      for (var a = 0; a < observacoes.length; a++) {
+        var ajuste = null;
+        try {
+          ajuste = adaptador.ajustarObservacao(observacoes[a], { regiao: regiao });
+        } catch (erro) {
+          ajuste = null;
+        }
+        if (!ajuste) continue;
+        if (ajuste.tipo) observacoes[a].tipo = ajuste.tipo;
+        if (ajuste.rotulo) observacoes[a].rotulo = ajuste.rotulo;
+        observacoes[a].chave = chaveDaObservacao(observacoes[a]);
+        observacoes[a].assinatura = assinaturaDaObservacao(
+          observacoes[a].elemento,
+          observacoes[a].tipo + "|" + normalizarRotulo(observacoes[a].rotulo),
+        );
+        observacoes[a].adaptador = ajuste.motivo || "";
+        // Uma linha por cartão ajustado, não por leitura do compositor.
+        var marcaAjuste =
+          identidadeDoElemento(observacoes[a].cartao) + "|" + observacoes[a].tipo;
+        if (!composicao.ajustesVistos[marcaAjuste]) {
+          if (Object.keys(composicao.ajustesVistos).length > 40) composicao.ajustesVistos = {};
+          composicao.ajustesVistos[marcaAjuste] = true;
+          registrarDiagnostico("OBSERVACAO_AJUSTADA", {
+            adaptador: adaptador.id,
+            cartao: identidadeDoElemento(observacoes[a].cartao),
+            tipo: observacoes[a].tipo,
+            motivo: ajuste.motivo || "",
+          });
+        }
+      }
+    }
+    return observacoes;
+  }
+
+  /**
+   * Composição completa: a região reconhecida MAIS as faixas que a integração
+   * aponta (portal de prévia). Deduplica por elemento — o mesmo chip visto por
+   * dois caminhos é um só.
+   */
+  function lerComposicaoDaFerramenta(detalhe) {
+    var regiao = detalhe ? detalhe.regiao : null;
+    var observacoes = regiao ? lerComposicao(regiao) : [];
+    var adaptador = adaptadorAtual();
+    if (!regiao || !adaptador || typeof adaptador.regioesDeAnexos !== "function") {
+      return observacoes;
+    }
+    var extras = [];
+    try {
+      extras = adaptador.regioesDeAnexos(detalhe) || [];
+    } catch (erro) {
+      extras = [];
+    }
+    for (var i = 0; i < extras.length; i++) {
+      var raiz = extras[i];
+      if (!raiz || raiz === regiao || !raiz.isConnected) continue;
+      var adicionais = lerComposicao(raiz);
+      for (var j = 0; j < adicionais.length; j++) {
+        var repetida = false;
+        for (var k = 0; k < observacoes.length; k++) {
+          if (observacoes[k].elemento === adicionais[j].elemento) {
+            repetida = true;
+            break;
+          }
+        }
+        if (!repetida) observacoes.push(adicionais[j]);
+      }
+    }
+    if (extras.length) {
+      var marcaRegiao = adaptador.id + "|" + extras.length + "|" + observacoes.length;
+      if (composicao.ultimaMarcaRegiao !== marcaRegiao) {
+        composicao.ultimaMarcaRegiao = marcaRegiao;
+        registrarDiagnostico("REGIAO_ADAPTADOR", {
+          adaptador: adaptador.id,
+          faixas: extras.length,
+          observacoes: observacoes.length,
+          motivo: "faixa fora do contêiner do compositor",
+        });
+      }
     }
     return observacoes;
   }
@@ -2161,6 +2505,10 @@
    */
   function iniciarCapturaDePreview(observacao) {
     if (!observacao || !observacao.imagem) return false;
+    // A prévia de um PDF não é um arquivo novo. Capturá-la produziria um OCR de
+    // imagem para o mesmo anexo — era uma das duplicações do ChatGPT quando o
+    // PDF ainda não tinha registro. Ela fica como pendência até o vínculo.
+    if (observacao.tipo !== "imagem") return false;
     var origem = observacao.origem || "";
     if (!origem) return false;
     // A miniatura pertence ao cartão de um anexo já registrado? Então é uma
@@ -2192,7 +2540,32 @@
       rotuloPresente: Boolean(observacao.rotulo),
     });
 
-    blobDaImagem(observacao.imagem).then(function (blob) {
+    var promessaBlob = blobDaImagem(observacao.imagem);
+    // Caminho de bytes da integração (Gemini: prévia em https). Se ele não
+    // conseguir os bytes, o canvas genérico ainda tenta — e a falha de ambos
+    // vira estado explícito "não verificado", nunca silêncio.
+    var adaptador = adaptadorAtual();
+    if (adaptador && typeof adaptador.bytesDaMiniatura === "function") {
+      var direto = null;
+      try {
+        direto = adaptador.bytesDaMiniatura(observacao.imagem);
+      } catch (erro) {
+        direto = null;
+      }
+      if (direto && typeof direto.then === "function") {
+        registrarDiagnostico("BYTES_ESTRATEGIA", {
+          adaptador: adaptador.id,
+          tipo: observacao.tipo,
+          motivo: "caminho de bytes da integração",
+        });
+        promessaBlob = Promise.resolve(direto).then(function (blob) {
+          if (blob) return blob;
+          return blobDaImagem(observacao.imagem);
+        });
+      }
+    }
+
+    promessaBlob.then(function (blob) {
       delete composicao.capturas[chave];
       // Ainda carregando: a próxima leitura tenta de novo.
       if (blob && blob.pendente) return;
@@ -2315,6 +2688,10 @@
    * a operação foi substituída, se o quadro perdeu o retorno ou se o worker
    * ficou preso, este relógio garante que o anexo termine em estado explícito
    * (falha) em vez de "analisando…" para sempre.
+   *
+   * Roda também no vigia de operações (`vigiarOperacoesDeAnexo`), que tem
+   * relógio próprio: o gerenciador do compositor pode nem ser executado quando
+   * a página esconde o campo.
    */
   function expirarAnalisesVencidas() {
     var agora = Date.now();
@@ -2333,11 +2710,51 @@
     return mudou;
   }
 
+  /**
+   * VIGIA DE OPERAÇÕES — independente do DOM.
+   *
+   * O gerenciador central só roda quando o compositor é reconhecido. Se a
+   * página esconde o campo, se a leitura do arquivo trava ou se o worker não
+   * responde, nenhuma sincronização acontece e o anexo ficaria em "lendo…" ou
+   * "analisando…" indefinidamente. Este vigia encerra TODA operação em um
+   * estado válido: analisado, analisado sem detecções, não verificado ou
+   * removido. Não aumenta prazo de sucesso: declara a falha.
+   */
+  function vigiarOperacoesDeAnexo() {
+    if (estado.encerrado) return;
+    var mudou = expirarAnalisesVencidas();
+    var agora = Date.now();
+    estado.anexos.slice().forEach(function (registro) {
+      if (!registro.ativo) return;
+      // Leitura de bytes que nunca termina (FileReader travado, aba suspensa).
+      if (registro.status === "lendo" && !registro.bytesLidos) {
+        if (agora - registro.criadoEm <= PRAZO_LEITURA_BYTES) return;
+        mudarEstado(registro, "erro", "ANALYSIS_FAILED", "tempo esgotado na leitura", {
+          ms: agora - registro.criadoEm,
+        });
+        registro.erro = "tempo esgotado";
+        registro.fonte = null;
+        mudou = true;
+        return;
+      }
+      // Provisório que a ferramenta nunca desenhou não é composição: sai do
+      // aviso em vez de segurar o risco de um arquivo que não foi anexado.
+      if (registro.provisorio && agora - registro.criadoEm > PRAZO_CONFIRMACAO_ANEXO + 5000) {
+        soltarRegistro(registro, "anexo não desenhado pela ferramenta");
+        mudou = true;
+      }
+    });
+    if (mudou) {
+      analisar();
+      agendarSincronizacaoDeAnexos();
+    }
+  }
+
   function sincronizarAgora(motivo) {
     var detalhe = regiaoDoCompositorDetalhada();
     var regiao = detalhe.regiao;
     var confiavel = detalhe.confiavel;
-    var observacoes = regiao ? lerComposicao(regiao) : [];
+    var observacoes = lerComposicaoDaFerramenta(detalhe);
     composicao.observacoes = observacoes;
     composicao.regiaoConfiavel = confiavel;
     composicao.ultimaLeitura = Date.now();
@@ -4289,6 +4706,23 @@
         if (elementoVisivel(botoes[b])) unir(medidas(botoes[b]));
       }
     }
+    // Representações já registradas: mesmo desenhadas fora do contêiner
+    // reconhecido (portal de prévia), o aviso não cobre o chip que o
+    // colaborador usa para remover o arquivo.
+    estado.anexos.forEach(function (registro) {
+      if (!registro.ativo) return;
+      if (registro.cartaoVisual) unir(medidas(registro.cartaoVisual));
+      if (registro.ancora) unir(medidas(registro.ancora));
+    });
+    // Faixa que a integração aponta (Gemini/Copilot: portal acima do editor).
+    var adaptador = adaptadorAtual();
+    if (adaptador && typeof adaptador.protegerAlemDaRegiao === "function") {
+      try {
+        adaptador.protegerAlemDaRegiao(unir, detalhe);
+      } catch (erro) {
+        /* adaptador não altera o posicionamento em caso de falha */
+      }
+    }
     return caixa;
   }
 
@@ -5167,6 +5601,7 @@
         responder({
           ok: true,
           build: DIAG_BUILD,
+          adaptador: adaptadorAtual().id,
           anexosLogicos: estado.anexos.length,
           composicao: {
             desenhados: composicao.contagemAnterior,
