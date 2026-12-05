@@ -15,6 +15,7 @@ import {
   desenharChipImagem,
   desenharChipPdf,
   diagnostico,
+  diagnosticoCompleto,
   escolher,
   esperar,
   fecharJanelas,
@@ -419,6 +420,149 @@ test("16b · FileReader indisponível não deixa o anexo pendurado", async () =>
   await ate(() => /Não foi possível verificar/.test(aviso(doc)), "falha explícita", 6000);
   assert.doesNotMatch(aviso(doc), /lendo/);
   assert.equal(linhas(doc).length, 1, "o anexo continua listado como não verificado");
+});
+
+// ---------------------------------------------------------------------------
+// 18 — o diagnóstico mostra onde o adaptador está olhando
+// ---------------------------------------------------------------------------
+
+test("18 · diagnóstico descreve a região lida e o que ficou fora dela", async () => {
+  const { win, doc } = montarJanela("gemini.google.com", HTML, { diagnostico: true });
+  await esperar(150);
+  desenharChipImagem(doc, "m1");
+  // Prévia grande desenhada fora do formulário: é o caso que precisa aparecer
+  // no censo para explicar "imagem não identificada".
+  const fora = doc.createElement("div");
+  fora.className = "image-preview";
+  fora.dataset.largura = "300";
+  fora.dataset.altura = "332";
+  const imagem = doc.createElement("img");
+  imagem.src = "https://lh3.googleusercontent.com/previa";
+  imagem.dataset.largura = "300";
+  imagem.dataset.altura = "332";
+  fora.appendChild(imagem);
+  doc.body.appendChild(fora);
+  await esperar(250);
+
+  const resposta = diagnosticoCompleto(win);
+  assert.ok(resposta && resposta.composicao, "a resposta traz a composição");
+  const censo = resposta.composicao.censo;
+  assert.equal(censo.regiao, true, "a região do compositor foi encontrada");
+  assert.equal(censo.imagens.length, 1, "uma miniatura dentro da região");
+  assert.equal(censo.imagens[0].esquema, "data");
+  assert.equal(censo.imagens[0].miniatura, true);
+  assert.ok(
+    censo.fora.some((item) => item.classe === "image-preview"),
+    "a prévia fora da região aparece no censo: " + JSON.stringify(censo.fora),
+  );
+  assert.ok(
+    !JSON.stringify(resposta).includes("googleusercontent.com/previa"),
+    "o censo não expõe a URL da imagem",
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 19 — ChatGPT: miniatura e nome em ramos irmãos do mesmo cartão
+// ---------------------------------------------------------------------------
+
+test("19 · ChatGPT — miniatura e nome em ramos irmãos são um único anexo", async () => {
+  const { win, doc } = montarJanela("chatgpt.com", HTML, { diagnostico: true });
+  await esperar(150);
+  // Estrutura real: div.attachment > (div.thumb > img) + (div.info > span)
+  const cartao = doc.createElement("div");
+  cartao.className = "attachment";
+  cartao.dataset.largura = "300";
+  cartao.dataset.altura = "72";
+  const thumb = doc.createElement("div");
+  thumb.className = "thumb";
+  thumb.dataset.largura = "64";
+  thumb.dataset.altura = "64";
+  const imagem = doc.createElement("img");
+  imagem.src =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  imagem.dataset.largura = "64";
+  imagem.dataset.altura = "64";
+  thumb.appendChild(imagem);
+  const info = doc.createElement("div");
+  info.className = "info";
+  info.dataset.largura = "200";
+  info.dataset.altura = "40";
+  const rotulo = doc.createElement("span");
+  rotulo.textContent = "print.png";
+  info.appendChild(rotulo);
+  cartao.appendChild(thumb);
+  cartao.appendChild(info);
+  doc.querySelector(".composer-attachments").appendChild(cartao);
+
+  escolher(win, doc.getElementById("anexo"), [
+    avaliarArquivo(win, "print.png", "image/png", "foto"),
+  ]);
+  await ate(() => /Risco Alto/.test(aviso(doc)), "a imagem é analisada");
+  await esperar(900);
+
+  assert.deepEqual(linhas(doc), ["Imagemprint.png1 tipo"], "uma linha, não duas");
+  assert.equal(eventosDe(win, "ATTACH_DETECTED").length, 1);
+  assert.equal(eventosDe(win, "CAPTURE_VISUAL").length, 0, "a miniatura não vira outro arquivo");
+});
+
+// ---------------------------------------------------------------------------
+// 20, 21 — posição do aviso e análise sem resposta
+// ---------------------------------------------------------------------------
+
+// A faixa de anexos está acima do editor e FORA do retângulo do contêiner de
+// composição (como um portal): sem proteger os cartões, o aviso cobre os chips.
+const HTML_FAIXA_ACIMA = `
+  <form data-largura="820" data-altura="200" data-topo="340">
+    <div class="composer-attachments" data-largura="420" data-altura="96" data-topo="250"></div>
+    <div id="prompt" contenteditable="true" role="textbox"
+         data-largura="780" data-altura="60" data-topo="360"></div>
+    <input id="anexo" type="file" />
+    <button data-testid="send-button">Enviar</button>
+  </form>`;
+
+test("20 · o aviso fica fora da faixa de anexos (não cobre os chips)", async () => {
+  const { win, doc } = montarJanela("copilot.microsoft.com", HTML_FAIXA_ACIMA, {
+    diagnostico: true,
+  });
+  await esperar(150);
+  const chip = desenharChipImagem(doc, "m1");
+  chip.dataset.topo = "250";
+  chip.firstElementChild.dataset.topo = "250";
+  escolher(win, doc.getElementById("anexo"), [
+    avaliarArquivo(win, "print.png", "image/png", "foto"),
+  ]);
+  await ate(() => /Risco Alto/.test(aviso(doc)), "o risco aparece");
+  await esperar(400);
+
+  const host = doc.getElementById("sentinela-governanca-host");
+  const alturaDaJanela = win.innerHeight;
+  const bordaDoAviso = host.style.bottom
+    ? alturaDaJanela - parseInt(host.style.bottom, 10)
+    : parseInt(host.style.top, 10);
+  assert.ok(
+    bordaDoAviso <= 250,
+    `o aviso terminou em y=${bordaDoAviso}, sobre os chips (topo 250)`,
+  );
+});
+
+test("21 · worker sem resposta termina em falha, nunca em 'analisando…'", async () => {
+  const { win, doc } = montarJanela("copilot.microsoft.com", HTML, {
+    semResposta: true,
+    diagnostico: true,
+  });
+  await esperar(150);
+  desenharChipImagem(doc, "m1");
+  escolher(win, doc.getElementById("anexo"), [
+    avaliarArquivo(win, "print.png", "image/png", "foto"),
+  ]);
+  await ate(() => /analisando/.test(aviso(doc)), "entra em análise");
+
+  // Prazo da imagem (25 s) + folga do vigia; depois uma mutação força a
+  // varredura, como o redesenho do compositor faria.
+  await esperar(31000);
+  doc.querySelector("form").setAttribute("data-estado", "redesenhou");
+  await ate(() => /tempo esgotado/.test(aviso(doc)), "a falha é declarada", 8000);
+  assert.doesNotMatch(aviso(doc), /analisando/);
 });
 
 // ---------------------------------------------------------------------------

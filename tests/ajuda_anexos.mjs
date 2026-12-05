@@ -114,6 +114,8 @@ export function montarJanela(host, html, opcoes = {}) {
         const responder = typeof resposta === "function" ? resposta : () => {};
         if (mensagem && mensagem.tipo === "EXTRAIR_ANEXO") {
           eventos.extracoes.push(mensagem.anexo.nome + ":" + mensagem.anexo.tipo);
+          // Simula worker preso: a resposta nunca chega.
+          if (opcoes.semResposta) return;
           const retorno = respostas(mensagem.anexo);
           setTimeout(() => responder(retorno), atrasoDe(mensagem.anexo));
           return;
@@ -196,15 +198,21 @@ export function aviso(doc) {
     .join(" | ");
 }
 
-/** Eventos do diagnóstico técnico de anexos (apenas metadados). */
-export function diagnostico(win) {
-  let eventos = [];
+/** Resposta completa do diagnóstico técnico de anexos (apenas metadados). */
+export function diagnosticoCompleto(win) {
+  let resposta = null;
   if (typeof win.__listener === "function") {
-    win.__listener({ tipo: "DIAGNOSTICO_ANEXOS" }, {}, (resposta) => {
-      eventos = (resposta && resposta.eventos) || [];
+    win.__listener({ tipo: "DIAGNOSTICO_ANEXOS" }, {}, (dados) => {
+      resposta = dados || null;
     });
   }
-  return eventos;
+  return resposta;
+}
+
+/** Eventos do diagnóstico técnico de anexos (apenas metadados). */
+export function diagnostico(win) {
+  const resposta = diagnosticoCompleto(win);
+  return (resposta && resposta.eventos) || [];
 }
 
 export function modal(doc) {

@@ -846,7 +846,7 @@
   var PRAZO_ANEXO_NAO_DESENHADO = 6000;
   // Etiqueta do build de diagnóstico. Não altera comportamento: serve para
   // confirmar, no navegador, que o código em execução é o deste arquivo.
-  var DIAG_BUILD = "5.0.6-fix1";
+  var DIAG_BUILD = "5.0.6-fix3";
   var INTERVALO_NOVA_CAPTURA = 20000;
 
   var composicao = {
@@ -1271,6 +1271,7 @@
       if (!elegivelNaComposicao(imagem)) continue;
       if (!ehMiniaturaDeAnexo(imagem)) continue;
       var grupo = grupoDaMiniatura(imagem, regiao);
+      var cartaoDaImagem = cartaoDoElemento(imagem, regiao);
       var rotuloDaImagem = rotuloDaMiniatura(imagem, grupo);
       // Uma imagem dentro do cartão de um PDF é a PRÉVIA desse PDF: o nome do
       // cartão manda no tipo. Sem isso, a prévia entrava como "imagem", o
@@ -1282,7 +1283,7 @@
         imagem: imagem,
         elemento: imagem,
         grupo: grupo,
-        cartao: cartaoDoElemento(imagem, regiao),
+        cartao: cartaoDaImagem,
         origem: origemDaImagem(imagem),
         chave: "",
         assinatura: "",
@@ -1306,7 +1307,7 @@
         if (
           existente.rotulo &&
           normalizarRotulo(existente.rotulo) === normalizarRotulo(rotulo) &&
-          contemElemento(existente.grupo, no)
+          (contemElemento(existente.grupo, no) || contemElemento(existente.cartao, no))
         ) {
           coberto = true;
           break;
@@ -1341,6 +1342,100 @@
   /** Compatibilidade: posicionamento e diagnóstico leem a mesma lista. */
   function levantarAnexosVisiveis(regiao) {
     return lerComposicao(regiao);
+  }
+
+  /** Classe curta de um elemento, apenas para o diagnóstico. */
+  function classeCurta(elemento) {
+    if (!elemento || elemento.nodeType !== 1) return "";
+    var bruto = "";
+    try {
+      bruto = String(elemento.getAttribute("class") || "");
+    } catch (erro) {
+      bruto = "";
+    }
+    var primeira = bruto.trim().split(/\s+/)[0] || "";
+    return primeira.slice(0, 40);
+  }
+
+  /**
+   * CENSO DO COMPOSITOR — apenas metadados.
+   *
+   * Serve para responder "por que este anexo não foi visto?" no navegador do
+   * usuário: mostra quantas `img` existem na região lida, o tamanho, o esquema
+   * da URL (nunca a URL nem o nome do arquivo) e, principalmente, os elementos
+   * com cara de prévia que ficaram FORA da região lida.
+   */
+  function censoDoCompositor(regiao) {
+    var censo = {
+      regiao: Boolean(regiao),
+      confiavel: composicao.regiaoConfiavel,
+      campo: Boolean(estado.campo && estado.campo.isConnected),
+      imagens: [],
+      nomes: 0,
+      fora: [],
+    };
+    if (!regiao) return censo;
+
+    var resumoDaImagem = function (imagem, dentro) {
+      var caixa = medidas(imagem);
+      var fonte = origemDaImagem(imagem);
+      var esquema = "";
+      if (fonte.indexOf("data:") === 0) esquema = "data";
+      else if (fonte.indexOf("blob:") === 0) esquema = "blob";
+      else if (/^https?:/i.test(fonte)) esquema = "http";
+      return {
+        t: String(imagem.tagName || "").toLowerCase(),
+        w: Math.round(Number(caixa.width) || 0),
+        h: Math.round(Number(caixa.height) || 0),
+        esquema: esquema,
+        completa: Boolean(imagem.complete),
+        natural: Boolean(imagem.naturalWidth),
+        elegivel: dentro ? elegivelNaComposicao(imagem) : false,
+        miniatura: dentro ? ehMiniaturaDeAnexo(imagem) : false,
+        cartao: dentro ? Boolean(cartaoDoElemento(imagem, regiao)) : false,
+        pai: classeCurta(paiNoDom(imagem)),
+      };
+    };
+
+    var miniaturas = consultarNaRegiao(regiao, "img");
+    for (var i = 0; i < miniaturas.length && i < 12; i++) {
+      censo.imagens.push(resumoDaImagem(miniaturas[i], true));
+    }
+    censo.nomes = consultarNaRegiao(regiao, "span, div, p, a, b, strong, figcaption").filter(
+      function (no) {
+        return Boolean(rotuloDoAnexo(no));
+      },
+    ).length;
+
+    // Elementos com cara de prévia fora da região lida: se a imagem aparece
+    // aqui, o adaptador está olhando para o lugar errado.
+    var suspeitos = [];
+    try {
+      suspeitos = Array.prototype.slice.call(
+        document.querySelectorAll(
+          "img, [class*='preview' i], [class*='attachment' i], [class*='upload' i], [class*='file-chip' i], [class*='anexo' i]",
+        ),
+      );
+    } catch (erro) {
+      suspeitos = [];
+    }
+    for (var s = 0; s < suspeitos.length && censo.fora.length < 8; s++) {
+      var no = suspeitos[s];
+      if (!no || no.nodeType !== 1) continue;
+      if (contemElemento(regiao, no)) continue;
+      if (!elementoVisivel(no)) continue;
+      var caixaNo = medidas(no);
+      if (Number(caixaNo.width) < 24 || Number(caixaNo.height) < 24) continue;
+      censo.fora.push({
+        t: String(no.tagName || "").toLowerCase(),
+        classe: classeCurta(no),
+        w: Math.round(Number(caixaNo.width) || 0),
+        h: Math.round(Number(caixaNo.height) || 0),
+        imgs: no.querySelectorAll ? no.querySelectorAll("img").length : 0,
+        pai: classeCurta(paiNoDom(no)),
+      });
+    }
+    return censo;
   }
 
   function registroAtivo(registro) {
@@ -1676,6 +1771,11 @@
     var operacao = ++composicao.operacoes;
     var geracao = registro.geracao;
     registro.operacao = operacao;
+    // Relógio independente do `setTimeout` acima: se a resposta nunca chegar
+    // (worker ocupado, aba suspensa, operação substituída), a varredura marca o
+    // anexo como não verificado em vez de deixá-lo "analisando" para sempre.
+    registro.iniciadoEm = Date.now();
+    registro.prazoMs = registro.tipo === "pdf" ? 40000 : 25000;
     registro.base64 = null;
     registro.bytesLidos = false;
     registro.fonte = null;
@@ -2210,6 +2310,29 @@
    * visual não é prova de remoção. Item provisório (colagem/arraste ainda não
    * desenhado) cai depois do descanso e de duas leituras, ou no teto.
    */
+  /**
+   * ANÁLISE SEM RESPOSTA. O `setTimeout` da extração cobre o caminho normal. Se
+   * a operação foi substituída, se o quadro perdeu o retorno ou se o worker
+   * ficou preso, este relógio garante que o anexo termine em estado explícito
+   * (falha) em vez de "analisando…" para sempre.
+   */
+  function expirarAnalisesVencidas() {
+    var agora = Date.now();
+    var mudou = false;
+    estado.anexos.forEach(function (registro) {
+      if (!registro.ativo || registro.status !== "analisando") return;
+      if (!registro.iniciadoEm) return;
+      var prazo = registro.prazoMs || (registro.tipo === "pdf" ? 40000 : 25000);
+      if (agora - registro.iniciadoEm <= prazo + 5000) return;
+      mudarEstado(registro, "erro", "ANALYSIS_FAILED", "tempo esgotado", {
+        ms: agora - registro.iniciadoEm,
+      });
+      registro.erro = "tempo esgotado";
+      mudou = true;
+    });
+    return mudou;
+  }
+
   function sincronizarAgora(motivo) {
     var detalhe = regiaoDoCompositorDetalhada();
     var regiao = detalhe.regiao;
@@ -2218,6 +2341,7 @@
     composicao.observacoes = observacoes;
     composicao.regiaoConfiavel = confiavel;
     composicao.ultimaLeitura = Date.now();
+    if (expirarAnalisesVencidas()) analisar();
     composicao.herdados = composicao.herdados.filter(function (elemento) {
       return elemento && elemento.isConnected;
     });
@@ -2226,6 +2350,8 @@
       return false;
     });
     var casados = {};
+    // Registro → índice da representação que o representa nesta leitura.
+    var associacoes = {};
 
     // Passada 1: âncora/origem. Passada 2: nome/chave/posição/tipo. Fazer as
     // âncoras primeiro impede um registro sem chip de roubar o chip de outro.
@@ -2236,6 +2362,7 @@
         if (indice < 0) return;
         usadas[indice] = true;
         casados[registro.id] = true;
+        associacoes[registro.id] = indice;
         aplicarPresenca(registro, observacoes[indice]);
       });
     }
@@ -2285,6 +2412,45 @@
       if (registro.ancora) ancorasUsadas.push(registro.ancora);
       if (registro.cartaoVisual) ancorasUsadas.push(registro.cartaoVisual);
     });
+    var registrosCasados = estado.anexos.filter(function (registro) {
+      return casados[registro.id] && typeof associacoes[registro.id] === "number";
+    });
+
+    /**
+     * Nome do cartão que contém esta representação, sem atravessar a faixa que
+     * agrupa vários chips. Serve para reconhecer a miniatura de um anexo cujo
+     * nome é desenhado num ramo irmão (ChatGPT: `div.thumb > img` ao lado de
+     * `div.info > span`).
+     */
+    function cartaoComNomeDoRegistro(observacao) {
+      var no = observacao.elemento;
+      for (var passos = 0; passos < 3; passos++) {
+        var pai = paiNoDom(no);
+        if (!pai || pai.nodeType !== 1 || pai === regiao) return null;
+        if (!contemElemento(regiao, pai)) return null;
+        if (estado.campo && (contemElemento(pai, estado.campo) || contemElemento(estado.campo, pai))) {
+          return null;
+        }
+        var caixa = medidas(pai);
+        if (caixa.width > LARGURA_MAXIMA_CHIP || caixa.height > ALTURA_MAXIMA_CHIP) return null;
+        var nomes = nomesDentro(pai);
+        if (nomes.length === 1) {
+          for (var r = 0; r < registrosCasados.length; r++) {
+            var registro = registrosCasados[r];
+            if (registro.tipo !== observacao.tipo) continue;
+            if (!mesmoNome(normalizarRotulo(nomes[0].rotulo), normalizarRotulo(registro.nome))) {
+              continue;
+            }
+            var doRegistro = observacoes[associacoes[registro.id]];
+            if (!doRegistro || !contemElemento(pai, doRegistro.elemento)) continue;
+            return pai;
+          }
+        }
+        no = pai;
+      }
+      return null;
+    }
+
     var representacoes = 0;
     for (var rep = 0; rep < observacoes.length; rep++) {
       if (usadas[rep]) continue;
@@ -2293,6 +2459,9 @@
         observacoes[rep].cartao,
         ancorasUsadas,
       );
+      // O tipo tem de ser o mesmo: uma imagem ao lado do chip de um PDF é outro
+      // anexo, não a representação do PDF.
+      if (!cartaoDaAncora) cartaoDaAncora = cartaoComNomeDoRegistro(observacoes[rep]);
       if (!cartaoDaAncora) continue;
       usadas[rep] = true;
       representacoes++;
@@ -4108,6 +4277,9 @@
       // ficam protegidos: o aviso nunca cobre a composição.
       unir(medidas(entradas[i].grupo || entradas[i].elemento));
       unir(medidas(entradas[i].elemento));
+      // Cartão e faixa: um portal pode desenhar a prévia acima do retângulo do
+      // compositor, e o aviso não pode cobrir o que o usuário vai remover.
+      if (entradas[i].cartao) unir(medidas(entradas[i].cartao));
     }
     // Botão de envio da própria ferramenta (inclusive no Shadow DOM).
     var seletoresEnvio = (estado.site && estado.site.enviar) || [];
@@ -4991,10 +5163,25 @@
       // Diagnóstico sob demanda (console/popup). Contém apenas metadados de
       // captura e processamento: nenhum conteúdo, nome ou texto extraído.
       if (typeof responder === "function") {
+        var leitura = regiaoDoCompositorDetalhada();
         responder({
           ok: true,
           build: DIAG_BUILD,
           anexosLogicos: estado.anexos.length,
+          composicao: {
+            desenhados: composicao.contagemAnterior,
+            confiavel: composicao.regiaoConfiavel,
+            pendentes: (estado.pendentesVisuais || []).length,
+            naoVerificado: Boolean(estado.anexoNaoVerificado),
+            registros: estado.anexos.map(function (registro) {
+              return {
+                tipo: registro.tipo,
+                via: registro.via,
+                estado: estadoDoRegistro(registro),
+              };
+            }),
+            censo: censoDoCompositor(leitura.regiao),
+          },
           eventos: estado.diagnosticoAnexos.slice(-400),
         });
       }
