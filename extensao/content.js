@@ -448,8 +448,15 @@
       item[chave] =
         typeof valor === "number" || typeof valor === "boolean" ? valor : String(valor);
     });
+    item.build = DIAG_BUILD;
+    item.anexosLogicos = estado.anexos ? estado.anexos.length : 0;
+    try {
+      item.desdeInicioMs = Math.round(performance.now());
+    } catch (erro) {
+      item.desdeInicioMs = 0;
+    }
     estado.diagnosticoAnexos.push(item);
-    if (estado.diagnosticoAnexos.length > 200) estado.diagnosticoAnexos.shift();
+    if (estado.diagnosticoAnexos.length > 400) estado.diagnosticoAnexos.shift();
     if (estado.diagnosticoAtivo) {
       try {
         console.debug("[Sentinela][anexos]", item);
@@ -552,6 +559,15 @@
 
   function iniciar() {
     if (!contextoAtivo()) return;
+
+    // Etiqueta do build em execução: permite comparar a aba aberta com o ZIP
+    // instalado antes de qualquer conclusão sobre o comportamento observado.
+    try {
+      console.info("[Sentinela] anexos · build " + DIAG_BUILD + " · " + hostNormalizado());
+    } catch (erro) {
+      /* console indisponível */
+    }
+    registrarDiagnostico("INICIO", { build: DIAG_BUILD, pagina: hostNormalizado() });
 
     // Remove uma interface órfã de uma injeção/versão anterior antes de decidir
     // se esta aba deve ou não continuar monitorada.
@@ -803,6 +819,15 @@
     /^[^\s/\\"'<>|][^/\\"'<>\n]{0,79}\.(pdf|png|jpe?g|webp|gif|bmp|heic|heif|tiff?|docx?|xlsx?|pptx?|csv|txt|md|json|zip|rar|7z)$/i;
   var EXTENSOES_IMAGEM = /\.(png|jpe?g|webp|gif|bmp|heic|heif|tiff?)$/i;
 
+  // Origem de cada captura, como aparece no diagnóstico. Sem nome de arquivo.
+  var MOTIVOS_DE_CAPTURA = {
+    arquivo: "seleção (input de arquivo)",
+    colar: "colagem",
+    soltar: "arraste e solta",
+    restaurado: "restauração do input",
+    preview: "captura visual da miniatura",
+  };
+
   // Contêiner visual de um anexo (chip, cartão, miniatura com nome).
   var LARGURA_MAXIMA_CHIP = 420;
   var ALTURA_MAXIMA_CHIP = 220;
@@ -819,6 +844,9 @@
   // resultado é mantido por este prazo e depois retirado, para o alerta não
   // ficar preso a um anexo que não existe na tela.
   var PRAZO_ANEXO_NAO_DESENHADO = 6000;
+  // Etiqueta do build de diagnóstico. Não altera comportamento: serve para
+  // confirmar, no navegador, que o código em execução é o deste arquivo.
+  var DIAG_BUILD = "5.0.6-fix1";
   var INTERVALO_NOVA_CAPTURA = 20000;
 
   var composicao = {
@@ -831,6 +859,10 @@
     // Quantos anexos a última leitura confiável desenhou. Uma queda nesse
     // número é a única prova visual de remoção; um re-render mantém a contagem.
     contagemAnterior: 0,
+    // Identidade opaca de elementos (hash do caminho de tags + índice).
+    idsVisuais: null,
+    representacoesVistas: {},
+    ultimaAssinaturaDiagnostico: "",
     regiaoConfiavel: false,
     herdados: [],
     arquivosLidos: null,
@@ -1191,6 +1223,44 @@
    * Cada item tem `elemento` (a representação viva usada como âncora), `grupo`
    * (o cartão), `tipo`, `rotulo` e, para miniaturas, `imagem`/`origem`.
    */
+  /**
+   * Cartão de uma representação: o pai imediato quando ele ainda cabe num
+   * cartão de anexo. É o que distingue "duas imagens do MESMO cartão"
+   * (miniatura + prévia ampliada) de "dois chips vizinhos", que têm pais
+   * diferentes. Não usa nome de arquivo como critério.
+   */
+  function cartaoDoElemento(elemento, regiao) {
+    var pai = paiNoDom(elemento);
+    if (!pai || pai.nodeType !== 1 || pai === regiao) return elemento;
+    if (!contemElemento(regiao, pai)) return elemento;
+    if (estado.campo && (contemElemento(pai, estado.campo) || contemElemento(estado.campo, pai))) {
+      return elemento;
+    }
+    if (ehRegiaoDeComposicao(pai)) return elemento;
+    var caixa = medidas(pai);
+    if (caixa.width > LARGURA_MAXIMA_CHIP || caixa.height > ALTURA_MAXIMA_CHIP) return elemento;
+    return pai;
+  }
+
+  /**
+   * A representação pertence ao cartão de uma âncora já associada?
+   *
+   * Compara apenas o cartão da própria representação com o das âncoras — nunca
+   * sobe até a faixa que contém todos os chips, senão um chip legítimo seria
+   * absorvido pelo vizinho. Também aceita o caso inverso: a âncora registrada é
+   * o próprio cartão (vínculo de prévia de PDF) e contém a representação.
+   */
+  function cartaoCompartilhado(elemento, cartao, ancoras) {
+    if (!elemento || !ancoras || !ancoras.length) return null;
+    for (var i = 0; i < ancoras.length; i++) {
+      var ancora = ancoras[i];
+      if (!ancora || ancora === elemento) continue;
+      if (cartao && contemElemento(cartao, ancora)) return cartao;
+      if (contemElemento(ancora, elemento)) return ancora;
+    }
+    return null;
+  }
+
   function lerComposicao(regiao) {
     var observacoes = [];
     if (!regiao || typeof regiao.querySelectorAll !== "function") return observacoes;
@@ -1201,12 +1271,18 @@
       if (!elegivelNaComposicao(imagem)) continue;
       if (!ehMiniaturaDeAnexo(imagem)) continue;
       var grupo = grupoDaMiniatura(imagem, regiao);
+      var rotuloDaImagem = rotuloDaMiniatura(imagem, grupo);
+      // Uma imagem dentro do cartão de um PDF é a PRÉVIA desse PDF: o nome do
+      // cartão manda no tipo. Sem isso, a prévia entrava como "imagem", o
+      // registro do PDF não conseguia casar com ela e a prévia virava fantasma.
+      var tipoDaImagem = rotuloDaImagem ? tipoDoRotulo(rotuloDaImagem) : "imagem";
       observacoes.push({
-        tipo: "imagem",
-        rotulo: rotuloDaMiniatura(imagem, grupo),
+        tipo: tipoDaImagem,
+        rotulo: rotuloDaImagem,
         imagem: imagem,
         elemento: imagem,
         grupo: grupo,
+        cartao: cartaoDoElemento(imagem, regiao),
         origem: origemDaImagem(imagem),
         chave: "",
         assinatura: "",
@@ -1243,6 +1319,7 @@
         imagem: null,
         elemento: no,
         grupo: paiNoDom(no) || no,
+        cartao: cartaoDoElemento(no, regiao),
         origem: "",
         chave: "",
         assinatura: "",
@@ -1289,12 +1366,61 @@
     return "nao-verificado";
   }
 
+  /**
+   * Identidade opaca do cartão/elemento visual: hash do caminho de tags e
+   * índices até oito ancestrais. Não inclui texto, nome de arquivo nem URL.
+   */
+  function identidadeDoElemento(elemento) {
+    if (!elemento || elemento.nodeType !== 1) return "";
+    if (!composicao.idsVisuais) {
+      try {
+        composicao.idsVisuais = new WeakMap();
+      } catch (erro) {
+        composicao.idsVisuais = null;
+      }
+    }
+    if (composicao.idsVisuais) {
+      var guardado = composicao.idsVisuais.get(elemento);
+      if (guardado) return guardado;
+    }
+    var trilha = [];
+    var no = elemento;
+    for (var passos = 0; no && no.nodeType === 1 && passos < 8; passos++) {
+      var pai = paiNoDom(no);
+      var indice = 0;
+      if (pai) {
+        var irmaos = pai.children || [];
+        for (var i = 0; i < irmaos.length; i++) {
+          if (irmaos[i] === no) {
+            indice = i;
+            break;
+          }
+        }
+      }
+      trilha.push(String(no.tagName || "").toLowerCase() + indice);
+      no = pai;
+    }
+    var identidade = "el-" + impressao(trilha.join(">"));
+    if (composicao.idsVisuais) {
+      try {
+        composicao.idsVisuais.set(elemento, identidade);
+      } catch (erro) {
+        /* elemento fora do WeakMap */
+      }
+    }
+    return identidade;
+  }
+
   function eventoDeAnexo(registro, evento, dados) {
     var extra = dados || {};
     registrarDiagnostico(evento, {
       anexo: registro ? registro.id : extra.anexo || "",
       tipo: registro ? registro.tipo : extra.tipo || "",
       via: registro ? registro.via : extra.via || "",
+      cartao: registro
+        ? identidadeDoElemento(registro.cartaoVisual)
+        : extra.cartao || "",
+      desdeCriacaoMs: registro ? Date.now() - registro.criadoEm : extra.desdeCriacaoMs || 0,
       estadoAnterior:
         extra.de !== undefined ? extra.de : registro ? estadoDoRegistro(registro) : "",
       estadoNovo:
@@ -1353,6 +1479,8 @@
 
     var origem = opcoes || {};
     var provisorio = Boolean(origem.provisorio);
+    var motivoDaCaptura =
+      MOTIVOS_DE_CAPTURA[via] || String(via || "origem não informada");
 
     // A mesma anexação chega duas vezes: pelo evento de colagem/arraste e pelo
     // `change` do input da ferramenta. Reaproveita o registro provisório em
@@ -1425,7 +1553,8 @@
     eventoDeAnexo(registro, "ATTACH_DETECTED", {
       de: "ausente",
       para: estadoDoRegistro(registro),
-      motivo: provisorio ? "colagem/arraste" : "seleção de arquivo",
+      motivo: motivoDaCaptura,
+      cartao: origem.ancora ? identidadeDoElemento(origem.ancora) : "",
     });
     eventoDeAnexo(registro, "FILE_CAPTURED", {
       de: estadoDoRegistro(registro),
@@ -1434,19 +1563,28 @@
     });
     // O aviso precisa declarar "analisando" enquanto a extração não termina.
     analisar();
+    // Os bytes são lidos ANTES de qualquer leitura do DOM. Uma exceção ao
+    // inspecionar a página não pode impedir a leitura do arquivo e deixá-lo
+    // preso em "lendo…" — era o sintoma observado.
+    lerBytes(registro);
     // Leitura imediata do compositor: o registro nasce já ligado ao chip que a
     // ferramenta desenhou. Sem isso, uma remoção logo após a anexação podia
     // acontecer antes de o Sentinela ver o anexo como representado.
     sincronizarComposicao("captura");
     agendarSincronizacaoDeAnexos();
-    lerBytes(registro);
     return true;
   }
 
   function lerBytes(registro) {
     if (!registroAtivo(registro)) return;
     var arquivo = registro.fonte;
-    if (!arquivo) return;
+    if (!arquivo) {
+      // Sem fonte não há o que ler: falha explícita, nunca "lendo…" eterno.
+      mudarEstado(registro, "erro", "ANALYSIS_FAILED", "arquivo sem fonte de bytes");
+      registro.erro = "bytes indisponíveis";
+      analisar();
+      return;
+    }
     if (arquivo.size > LIMITE_ARQUIVO) {
       mudarEstado(registro, "erro", "ANALYSIS_FAILED", "arquivo grande");
       registro.erro = "arquivo grande";
@@ -1462,11 +1600,24 @@
       registro.fonte = null;
       analisar();
     };
+    leitor.onabort = function () {
+      if (!registroAtivo(registro)) return;
+      mudarEstado(registro, "erro", "ANALYSIS_FAILED", "leitura cancelada");
+      registro.erro = "leitura cancelada";
+      registro.fonte = null;
+      analisar();
+    };
     leitor.onload = function () {
       if (!registroAtivo(registro)) return;
       var resultado = String(leitor.result || "");
       registro.base64 = resultado.indexOf(",") >= 0 ? resultado.split(",")[1] : resultado;
       registro.bytesLidos = true;
+      eventoDeAnexo(registro, "BYTES_READY", {
+        de: estadoDoRegistro(registro),
+        para: estadoDoRegistro(registro),
+        motivo: "FileReader concluiu",
+        bytes: registro.base64 ? registro.base64.length : 0,
+      });
       // Os bytes já estão na memória da aba: o File não é mais necessário.
       registro.fonte = null;
       if (registro.status === "aguardando" && registro.provisorio) {
@@ -1477,7 +1628,25 @@
       }
       iniciarExtracao(registro, registro.base64);
     };
-    leitor.readAsDataURL(arquivo);
+    eventoDeAnexo(registro, "BYTES_READING", {
+      de: estadoDoRegistro(registro),
+      para: estadoDoRegistro(registro),
+      motivo: "FileReader iniciado",
+    });
+    try {
+      leitor.readAsDataURL(arquivo);
+    } catch (erro) {
+      var motivoLeitura = String((erro && erro.name) || "falha ao ler");
+      eventoDeAnexo(registro, "BYTES_FAILED", {
+        de: estadoDoRegistro(registro),
+        para: estadoDoRegistro(registro),
+        motivo: motivoLeitura,
+      });
+      mudarEstado(registro, "erro", "ANALYSIS_FAILED", motivoLeitura);
+      registro.erro = "bytes indisponíveis";
+      registro.fonte = null;
+      analisar();
+    }
   }
 
   /**
@@ -1662,6 +1831,21 @@
           }
         }
       }
+      // Mesmo cartão, outra representação (prévia de PDF, miniatura trocada):
+      // o tipo diferente não pode impedir a associação.
+      if (registro.cartaoVisual) {
+        for (i = 0; i < observacoes.length; i++) {
+          if (!livre(i)) continue;
+          if (
+            observacoes[i].cartao === registro.cartaoVisual ||
+            observacoes[i].grupo === registro.cartaoVisual ||
+            observacoes[i].elemento === registro.cartaoVisual ||
+            contemElemento(registro.cartaoVisual, observacoes[i].elemento)
+          ) {
+            return i;
+          }
+        }
+      }
       return -1;
     }
 
@@ -1718,6 +1902,7 @@
     registro.primeiraFaltaEm = 0;
     registro.ultimaFaltaEm = 0;
     registro.vistoEm = Date.now();
+    registro.cartaoVisual = observacao.cartao || observacao.grupo || observacao.elemento;
     registro.provisorio = false;
     registro.presenca = "confirmada";
     // Desenhado no compositor: a análise local pode começar.
@@ -1759,6 +1944,7 @@
     estado.anexosPendentesDesde = 0;
     estado.anexoNaoVerificado = false;
     composicao.observacoes = [];
+    composicao.representacoesVistas = {};
     registrarDiagnostico("composicao-limpa", { motivo: motivo || "nova conversa" });
   }
 
@@ -1877,10 +2063,34 @@
     if (!observacao || !observacao.imagem) return false;
     var origem = observacao.origem || "";
     if (!origem) return false;
+    // A miniatura pertence ao cartão de um anexo já registrado? Então é uma
+    // representação dele (prévia ampliada, segunda imagem do mesmo cartão) e
+    // não pode virar um segundo arquivo.
+    var ancoras = [];
+    estado.anexos.forEach(function (registro) {
+      if (!registro.ativo) return;
+      if (registro.ancora) ancoras.push(registro.ancora);
+      if (registro.cartaoVisual) ancoras.push(registro.cartaoVisual);
+    });
+    if (cartaoCompartilhado(observacao.elemento, observacao.cartao, ancoras)) {
+      registrarDiagnostico("CAPTURE_VISUAL_SKIPPED", {
+        cartao: identidadeDoElemento(observacao.imagem),
+        tipo: observacao.tipo,
+        motivo: "miniatura de um cartão já registrado",
+      });
+      return false;
+    }
     var chave = impressao(origem);
     if (composicao.capturas[chave]) return false;
     if (falhaDePreviewRecente(origem)) return false;
     composicao.capturas[chave] = true;
+    registrarDiagnostico("CAPTURE_VISUAL", {
+      cartao: identidadeDoElemento(observacao.imagem),
+      chaveVisual: chave,
+      tipo: observacao.tipo,
+      motivo: "miniatura sem registro associado",
+      rotuloPresente: Boolean(observacao.rotulo),
+    });
 
     blobDaImagem(observacao.imagem).then(function (blob) {
       delete composicao.capturas[chave];
@@ -1888,6 +2098,11 @@
       if (blob && blob.pendente) return;
       if (!observacao.elemento || !observacao.elemento.isConnected) return;
       if (!blob || !blob.size || blob.size > LIMITE_ARQUIVO) {
+        registrarDiagnostico("CAPTURE_VISUAL_FAILED", {
+          cartao: identidadeDoElemento(observacao.imagem),
+          tipo: observacao.tipo,
+          motivo: blob && blob.pendente ? "imagem ainda carregando" : "sem bytes utilizáveis",
+        });
         registrarFalhaDePreview(origem);
         return;
       }
@@ -1972,6 +2187,12 @@
     composicao.sincronizando = true;
     try {
       sincronizarAgora(motivo || "vigia");
+    } catch (erro) {
+      // Uma falha ao inspecionar o DOM de um site não pode interromper o
+      // chamador (captura de arquivo, envio, navegação).
+      registrarDiagnostico("ERRO_SINCRONIZACAO", {
+        motivo: String((erro && erro.name) || "erro"),
+      });
     } finally {
       composicao.sincronizando = false;
     }
@@ -2053,20 +2274,101 @@
       });
     }
 
+    // PASSO 3 — representação visual de um anexo JÁ registrado.
+    // Um cartão pode desenhar duas imagens (miniatura + prévia ampliada) ou a
+    // prévia da primeira página de um PDF. Essas sobras pertencem ao cartão de
+    // uma âncora já associada: não são arquivos novos e não podem virar
+    // registro, pendência nem OCR.
+    var ancorasUsadas = [];
+    estado.anexos.forEach(function (registro) {
+      if (!casados[registro.id]) return;
+      if (registro.ancora) ancorasUsadas.push(registro.ancora);
+      if (registro.cartaoVisual) ancorasUsadas.push(registro.cartaoVisual);
+    });
+    var representacoes = 0;
+    for (var rep = 0; rep < observacoes.length; rep++) {
+      if (usadas[rep]) continue;
+      var cartaoDaAncora = cartaoCompartilhado(
+        observacoes[rep].elemento,
+        observacoes[rep].cartao,
+        ancorasUsadas,
+      );
+      if (!cartaoDaAncora) continue;
+      usadas[rep] = true;
+      representacoes++;
+      var chaveRepresentacao =
+        identidadeDoElemento(cartaoDaAncora) + "|" + observacoes[rep].tipo;
+      if (!composicao.representacoesVistas[chaveRepresentacao]) {
+        if (Object.keys(composicao.representacoesVistas).length > 40) {
+          composicao.representacoesVistas = {};
+        }
+        composicao.representacoesVistas[chaveRepresentacao] = true;
+        registrarDiagnostico("REPRESENTACAO", {
+          cartao: identidadeDoElemento(cartaoDaAncora),
+          tipo: observacoes[rep].tipo,
+          motivo: "mesmo cartão de um anexo já registrado",
+        });
+      }
+    }
+
+    // PASSO 4 — prévia sem nome de um PDF cujo nome a interface truncou.
+    // O PDF não pode ser reconhecido pelo texto (sem extensão), então a imagem
+    // da página é a única representação dele. Vincular ao registro do PDF
+    // evita a imagem fantasma; a contagem evita roubar uma imagem real.
+    var pdfsSemRepresentacao = estado.anexos.filter(function (registro) {
+      return !casados[registro.id] && !registro.provisorio && registro.tipo === "pdf";
+    });
+    var previasSemNome = [];
+    for (var pv = 0; pv < observacoes.length; pv++) {
+      if (usadas[pv]) continue;
+      if (observacoes[pv].tipo !== "imagem" || observacoes[pv].rotulo) continue;
+      previasSemNome.push(pv);
+    }
+    if (
+      pdfsSemRepresentacao.length &&
+      previasSemNome.length &&
+      previasSemNome.length <= pdfsSemRepresentacao.length
+    ) {
+      previasSemNome.forEach(function (indice, ordem) {
+        var registro = pdfsSemRepresentacao[ordem];
+        if (!registro) return;
+        usadas[indice] = true;
+        casados[registro.id] = true;
+        representacoes++;
+        registro.ancora = observacoes[indice].cartao || observacoes[indice].elemento;
+        registro.cartaoVisual = registro.ancora;
+        registro.vistoEm = Date.now();
+        registro.faltas = 0;
+        registro.primeiraFaltaEm = 0;
+        registro.ultimaFaltaEm = 0;
+        registro.provisorio = false;
+        registro.presenca = "confirmada";
+        registrarDiagnostico("VINCULO_PREVIA", {
+          anexo: registro.id,
+          tipo: registro.tipo,
+          cartao: identidadeDoElemento(registro.ancora),
+          motivo: "prévia visual do PDF",
+        });
+        processarRegistro(registro);
+      });
+    }
+
     // Quantos anexos a ferramenta deixou de desenhar. Só existe remoção quando
     // a faixa mostra MENOS itens do que o Sentinela tem registros: um re-render
-    // mantém a contagem e não pode apagar resultado nenhum.
+    // mantém a contagem e não pode apagar resultado nenhum. `representacoes`
+    // são cartões já contados — elemento HTML não é anexo.
     var contagemAnterior = composicao.contagemAnterior;
     var ativosNaComposicao = estado.anexos.filter(function (registro) {
       return !registro.provisorio;
     });
-    var faltandoNaTela = ativosNaComposicao.length - observacoes.length;
+    var itensVisiveis = Math.max(0, observacoes.length - representacoes);
+    var faltandoNaTela = ativosNaComposicao.length - itensVisiveis;
     // A faixa perdeu itens desde a leitura anterior. Essa é a prova visual de
     // remoção usada pelo controle nativo da ferramenta. Sem ela, a falta de
     // casamento é falha de identificação (miniatura trocada, nome truncado,
     // chip ainda não pintado) e nenhum resultado é descartado.
-    var perdeuItensNaTela = contagemAnterior > observacoes.length;
-    composicao.contagemAnterior = observacoes.length;
+    var perdeuItensNaTela = contagemAnterior > itensVisiveis;
+    composicao.contagemAnterior = itensVisiveis;
 
     var agora = Date.now();
     var removidos = 0;
@@ -2130,7 +2432,7 @@
       // inteiramente vazia por tempo demais (arquivo que a ferramenta não
       // anexou); aí o registro sai para não prender o aviso.
       if (!registro.vistoEm) {
-        if (observacoes.length === 0 && idade >= PRAZO_ANEXO_NAO_DESENHADO) {
+        if (itensVisiveis === 0 && idade >= PRAZO_ANEXO_NAO_DESENHADO) {
           soltarRegistro(registro, "anexo nunca representado");
           removidos++;
         }
@@ -2150,6 +2452,27 @@
 
     var capturados = restaurarDoInput();
     var mudouPendencias = atualizarPendencias(observacoes, usadas);
+    // Uma linha por MUDANÇA da composição, não por leitura: o anel precisa
+    // guardar a sequência, não a repetição de cada quadro.
+    var assinaturaDiagnostico =
+      itensVisiveis +
+      "|" +
+      estado.anexos.length +
+      "|" +
+      (estado.pendentesVisuais || []).length +
+      "|" +
+      String(confiavel);
+    if (assinaturaDiagnostico !== composicao.ultimaAssinaturaDiagnostico) {
+      composicao.ultimaAssinaturaDiagnostico = assinaturaDiagnostico;
+      registrarDiagnostico("COMPOSICAO", {
+        motivo: motivo || "vigia",
+        desenhados: itensVisiveis,
+        representacoes: representacoes,
+        registrados: estado.anexos.length,
+        pendentes: (estado.pendentesVisuais || []).length,
+        confiavel: confiavel,
+      });
+    }
 
     // Miniatura ainda sem registro (e sem captura em curso) é capturada. Um
     // PDF desenhado sem File permanece pendência visível até o prazo.
@@ -4668,7 +4991,12 @@
       // Diagnóstico sob demanda (console/popup). Contém apenas metadados de
       // captura e processamento: nenhum conteúdo, nome ou texto extraído.
       if (typeof responder === "function") {
-        responder({ ok: true, eventos: estado.diagnosticoAnexos.slice(-200) });
+        responder({
+          ok: true,
+          build: DIAG_BUILD,
+          anexosLogicos: estado.anexos.length,
+          eventos: estado.diagnosticoAnexos.slice(-400),
+        });
       }
       return;
     }

@@ -55,6 +55,24 @@
     </div>
     <p id="resultado-teste" class="resultado-popup" role="status" aria-live="polite"></p>
 
+    <!-- Diagnóstico temporário de anexos: apenas metadados técnicos, sem
+         conteúdo de arquivo, nomes ou texto extraído. -->
+    <section class="bloco">
+      <div class="linha">
+        <span class="rotulo">Diagnóstico de anexos</span>
+        <span id="diagnostico-build" class="valor">—</span>
+      </div>
+      <div class="acoes-popup">
+        <button id="diagnostico" class="botao" type="button">Copiar diagnóstico</button>
+      </div>
+      <p id="diagnostico-resultado" class="resultado-popup" role="status" aria-live="polite"></p>
+      <pre
+        id="diagnostico-json"
+        hidden
+        style="max-height:190px;overflow:auto;font-size:10px;line-height:1.35;white-space:pre-wrap;word-break:break-word;margin:8px 0 0;padding:8px;border:1px solid rgba(27,27,26,.14);border-radius:8px;background:rgba(255,255,255,.6)"
+      ></pre>
+    </section>
+
 
     <script src="popup.js" defer></script>
   </body>

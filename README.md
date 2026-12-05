@@ -167,11 +167,14 @@ Cada site de IA declara seus próprios seletores de campo e de botão de envio (
 
 Um único gerenciador central representa a composição atual; não existe histórico acumulativo.
 
-- O adaptador lê o DOM do compositor e descreve um item por anexo lógico: miniatura e nome do mesmo arquivo são uma coisa só; dois chips são dois anexos.
+- O adaptador lê o DOM do compositor e descreve um item por anexo lógico: miniatura e nome do mesmo arquivo são uma coisa só; dois chips são dois anexos. O cartão é a unidade de identidade: uma segunda imagem no mesmo cartão (prévia ampliada) e a prévia da primeira página de um PDF são representações do anexo já registrado, nunca arquivos novos.
+- Um cartão pode desenhar a prévia de um PDF como `<img>`. Se o nome do cartão traz a extensão, o tipo vem do nome; se a interface trunca o nome (sem extensão), a prévia é vinculada ao registro do PDF como representação visual. Em nenhum dos casos a prévia vai ao OCR.
 - `change`, `paste` e `drop` alimentam o mesmo gerenciador. A seleção por input entra na composição; colagem e arraste só valem quando a ferramenta desenha o chip — o evento não é prova de anexação.
 - Cada anexo tem identidade própria e estado explícito (`aguardando`, `lendo`, `analisando`, `pronto`, `vazio`, `erro`), com prazo real por tipo (25 s para imagem, 40 s para PDF). Texto e anexos presentes são consolidados em uma única classificação.
 - Remover o arquivo pelo controle nativo da ferramenta retira o registro e suas detecções assim que a faixa de anexos mostra menos itens do que registros. Um re-render que troca o nó, o nome ou a URL da miniatura mantém a contagem e **não** descarta resultado nenhum; a nova representação é religada ao mesmo registro. Um resultado atrasado da extração é descartado pela identidade da operação e pela presença do registro na composição. O aviso não tem botão de exclusão de anexo.
 - O aviso é posicionado acima ou abaixo da área interativa do compositor, que inclui miniaturas, chips, o botão nativo de remover e o envio; ele nunca cobre a composição.
+
+O build de diagnóstico aparece no popup ("Diagnóstico de anexos") e no console ao carregar a página (`[Sentinela] anexos · build 5.0.6-fix1`). O botão **Copiar diagnóstico** do popup recolhe o anel de eventos da aba ativa e copia o JSON — sem depender do console de desenvolvedor.
 
 Diagnóstico sem conteúdo: com `diagnosticoAnexos` ligado em `chrome.storage.local`, o console mostra `[Sentinela][anexos]` com ferramenta, identificador técnico do anexo, tipo, estado anterior e novo, operação, geração da composição, motivo da transição e duração. As transições usam nomes estáveis — `ATTACH_DETECTED`, `FILE_CAPTURED`, `ANALYSIS_STARTED`, `ANALYSIS_COMPLETED`, `RESULT_APPLIED`, `RESULT_DISCARDED`, `ANALYSIS_FAILED` e `ATTACHMENT_REMOVED` —, e o mesmo anel de 200 eventos é devolvido pela mensagem `DIAGNOSTICO_ANEXOS`. Nenhum nome de arquivo, texto extraído, prompt ou URL entra nesses registros.
 

@@ -170,10 +170,10 @@ async function testarConexao() {
  * aba não responder (página fora da política, extensão recarregada ou
  * content script antigo), devolve null para o popup cair no estado gravado.
  */
-async function perguntarAoContentScript(tabId) {
+async function perguntarAoContentScript(tabId, mensagem) {
   return new Promise(function (resolver) {
     try {
-      chrome.tabs.sendMessage(tabId, { tipo: "VERIFICAR_CAMPO" }, function (resposta) {
+      chrome.tabs.sendMessage(tabId, mensagem || { tipo: "VERIFICAR_CAMPO" }, function (resposta) {
         if (chrome.runtime.lastError) {
           resolver(null);
           return;
@@ -208,6 +208,76 @@ async function carregarCampoDaPagina() {
   }
 }
 
+/**
+ * Diagnóstico temporário de anexos.
+ *
+ * Pede à aba ativa o anel de eventos técnicos (sem conteúdo, sem nomes de
+ * arquivo, sem texto extraído), mostra o build em execução e copia o JSON.
+ * É a única forma de observar, no navegador real, em que etapa cada anexo
+ * parou — sem depender do console de desenvolvedor.
+ */
+async function coletarDiagnostico() {
+  const botao = elementos.diagnostico;
+  const resultado = elementos.diagnosticoResultado;
+  const area = elementos.diagnosticoJson;
+  if (!botao || botao.disabled) return;
+  botao.disabled = true;
+  botao.textContent = "Coletando…";
+  resultado.textContent = "";
+  try {
+    const abas = await chrome.tabs.query({ active: true, currentWindow: true });
+    const aba = abas && abas[0];
+    const resposta =
+      aba && aba.id !== undefined
+        ? await perguntarAoContentScript(aba.id, { tipo: "DIAGNOSTICO_ANEXOS" })
+        : null;
+    if (!resposta || !resposta.ok) {
+      resultado.textContent =
+        "Sem resposta da aba. Confirme que a página é uma IA monitorada e que a extensão foi recarregada.";
+      resultado.className = "resultado-popup erro";
+      return;
+    }
+    const eventos = Array.isArray(resposta.eventos) ? resposta.eventos : [];
+    const pacote = {
+      build: resposta.build || "desconhecido",
+      coletadoEm: new Date().toISOString(),
+      eventos: eventos,
+    };
+    if (elementos.diagnosticoBuild) {
+      elementos.diagnosticoBuild.textContent = pacote.build;
+    }
+    const texto = JSON.stringify(pacote, null, 2);
+    if (area) {
+      area.textContent = texto;
+      area.hidden = false;
+    }
+    try {
+      await navigator.clipboard.writeText(texto);
+      resultado.textContent = eventos.length + " eventos copiados.";
+      resultado.className = "resultado-popup ok";
+    } catch (erro) {
+      resultado.textContent =
+        eventos.length + " eventos. Selecione o texto abaixo para copiar.";
+      resultado.className = "resultado-popup";
+      if (area) {
+        const selecao = window.getSelection();
+        const intervalo = document.createRange();
+        intervalo.selectNodeContents(area);
+        if (selecao) {
+          selecao.removeAllRanges();
+          selecao.addRange(intervalo);
+        }
+      }
+    }
+  } catch (erro) {
+    resultado.textContent = "Não foi possível coletar o diagnóstico.";
+    resultado.className = "resultado-popup erro";
+  } finally {
+    botao.disabled = false;
+    botao.textContent = "Copiar diagnóstico";
+  }
+}
+
 document.addEventListener("DOMContentLoaded", function () {
   elementos.statusTexto = document.getElementById("status-texto");
   elementos.monitoramento = document.getElementById("monitoramento");
@@ -219,8 +289,15 @@ document.addEventListener("DOMContentLoaded", function () {
   elementos.opcoes = document.getElementById("opcoes");
   elementos.resultadoTeste = document.getElementById("resultado-teste");
   elementos.avisoCampo = document.getElementById("aviso-campo");
+  elementos.diagnostico = document.getElementById("diagnostico");
+  elementos.diagnosticoResultado = document.getElementById("diagnostico-resultado");
+  elementos.diagnosticoJson = document.getElementById("diagnostico-json");
+  elementos.diagnosticoBuild = document.getElementById("diagnostico-build");
 
   elementos.testar.addEventListener("click", testarConexao);
+  if (elementos.diagnostico) {
+    elementos.diagnostico.addEventListener("click", coletarDiagnostico);
+  }
 
   // A primeira varredura do content script pode terminar depois de o popup
   // abrir: reconsulta sem exigir que o usuário feche e abra de novo.
