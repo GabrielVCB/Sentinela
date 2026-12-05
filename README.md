@@ -165,13 +165,13 @@ Cada site de IA declara seus próprios seletores de campo e de botão de envio (
 
 ### Captura de imagens e PDFs (5.0.6)
 
-O anexo é capturado **no instante da seleção**, e não quando a ferramenta termina de desenhá-lo:
+Um único gerenciador central representa a composição atual; não existe histórico acumulativo.
 
-- `change`, `paste` e `drop` são ouvidos na janela, em cada raiz de Shadow DOM aberta e em cada `input[type="file"]` descoberto. `change` não é um evento composto, então sem esse registro por raiz a seleção feita em um compositor dentro de Web Component (Copilot) nunca chegava ao Sentinela.
-- A varredura de inputs cobre o documento inteiro, não só o `<form>` do compositor: Gemini e outras ferramentas mantêm o input de arquivo fora da área de texto.
-- Anexos restaurados pela própria ferramenta continuam sendo recuperados do `File` do input ou da miniatura (`blob:`/`data:`) pelo canvas, com o mesmo OCR local.
-- Cada anexo tem estado próprio (`lendo`, `analisando`, `pronto`, `vazio`, `erro`) e um prazo real por tipo (25 s para imagem, 40 s para PDF). O resultado só é considerado concluído quando volta e é associado àquele anexo; o mesmo arquivo não passa duas vezes pelo OCR.
-- O anexo só é esquecido quando a inspeção do compositor confirma que não há mais nada anexado. Uma leitura inconclusiva (região desconhecida, DOM recriado) preserva o resultado já obtido.
+- O adaptador lê o DOM do compositor e descreve um item por anexo lógico: miniatura e nome do mesmo arquivo são uma coisa só; dois chips são dois anexos.
+- `change`, `paste` e `drop` alimentam o mesmo gerenciador. A seleção por input entra na composição; colagem e arraste só valem quando a ferramenta desenha o chip — o evento não é prova de anexação.
+- Cada anexo tem identidade própria e estado explícito (`aguardando`, `lendo`, `analisando`, `pronto`, `vazio`, `erro`), com prazo real por tipo (25 s para imagem, 40 s para PDF). Texto e anexos presentes são consolidados em uma única classificação.
+- Remover o arquivo pelo controle nativo da ferramenta retira o registro e suas detecções no mesmo instante; um resultado atrasado da extração é descartado pela identidade do registro e pela geração da composição. O aviso não tem botão de exclusão de anexo.
+- O aviso é posicionado acima ou abaixo da área interativa do compositor, que inclui miniaturas, chips, o botão nativo de remover e o envio; ele nunca cobre a composição.
 
 Diagnóstico sem conteúdo: com `diagnosticoAnexos` ligado em `chrome.storage.local`, o console mostra `[Sentinela][anexos]` com ferramenta, tipo, evento de captura, se o `File` foi obtido, estado, duração e motivo de falha. O mesmo anel de 60 eventos é devolvido pela mensagem `DIAGNOSTICO_ANEXOS`. Nenhum nome de arquivo, texto extraído ou URL entra nesses registros.
 
