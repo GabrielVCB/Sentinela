@@ -432,7 +432,7 @@
    * Registra ferramenta, tipo, evento de captura, se o File foi obtido, estado
    * do processamento, duração e motivo de falha. Nunca registra conteúdo,
    * texto extraído, nome de arquivo, URL ou dado pessoal. Fica em memória
-   * (anel de 60 eventos) e só vai ao console quando o modo de diagnóstico é
+   * (anel de 200 eventos) e só vai ao console quando o modo de diagnóstico é
    * ligado no armazenamento local (`diagnosticoAnexos`).
    */
   function registrarDiagnostico(evento, dados) {
@@ -449,7 +449,7 @@
         typeof valor === "number" || typeof valor === "boolean" ? valor : String(valor);
     });
     estado.diagnosticoAnexos.push(item);
-    if (estado.diagnosticoAnexos.length > 60) estado.diagnosticoAnexos.shift();
+    if (estado.diagnosticoAnexos.length > 200) estado.diagnosticoAnexos.shift();
     if (estado.diagnosticoAtivo) {
       try {
         console.debug("[Sentinela][anexos]", item);
@@ -794,18 +794,31 @@
   // Não existe histórico: `estado.anexos` é a composição deste instante.
   // Nenhum resultado de arquivo removido pode voltar ao aviso.
 
+  // Nome de arquivo exibido pelo chip. Espaços são comuns ("Captura de tela
+  // 2026-12-05 123456.png") e antes impediam o reconhecimento do rótulo: a
+  // miniatura ficava sem chave estável e o anexo podia ser re-capturado a cada
+  // re-render. Barras, aspas e quebras continuam fora; a extensão é exigida no
+  // fim, então uma frase comum não passa por arquivo.
   var NOME_DE_ARQUIVO =
-    /^[^\s/\\]{1,80}\.(pdf|png|jpe?g|webp|gif|bmp|heic|heif|tiff?|docx?|xlsx?|pptx?|csv|txt|md|json|zip|rar|7z)$/i;
+    /^[^\s/\\"'<>|][^/\\"'<>\n]{0,79}\.(pdf|png|jpe?g|webp|gif|bmp|heic|heif|tiff?|docx?|xlsx?|pptx?|csv|txt|md|json|zip|rar|7z)$/i;
   var EXTENSOES_IMAGEM = /\.(png|jpe?g|webp|gif|bmp|heic|heif|tiff?)$/i;
 
   // Contêiner visual de um anexo (chip, cartão, miniatura com nome).
   var LARGURA_MAXIMA_CHIP = 420;
   var ALTURA_MAXIMA_CHIP = 220;
   var LIMITE_ROTULO = 80;
-  // Confirmações espaçadas antes de afirmar que uma representação sumiu.
+  // Confirmações antes de afirmar que uma representação sumiu. Duas leituras
+  // só valem como duas confirmações se forem independentes no tempo: o mesmo
+  // MutationObserver dispara várias sincronizações no mesmo quadro e, antes,
+  // duas leituras separadas por ~1 ms removiam o anexo no meio da re-pintura.
   var LEITURAS_PARA_REMOVER = 2;
-  var LEITURAS_SEM_ANCORA = 3;
-  var IDADE_MINIMA_SEM_ANCORA = 1500;
+  var INTERVALO_MINIMO_ENTRE_LEITURAS = 300;
+  var JANELA_CONFIRMACAO_REMOCAO = 900;
+  // Arquivo selecionado que a ferramenta nunca desenhou e com a faixa vazia:
+  // não há como distinguir "não anexado" de "removido antes de aparecer". O
+  // resultado é mantido por este prazo e depois retirado, para o alerta não
+  // ficar preso a um anexo que não existe na tela.
+  var PRAZO_ANEXO_NAO_DESENHADO = 6000;
   var INTERVALO_NOVA_CAPTURA = 20000;
 
   var composicao = {
@@ -815,6 +828,9 @@
     versao: 0,
     operacoes: 0,
     observacoes: [],
+    // Quantos anexos a última leitura confiável desenhou. Uma queda nesse
+    // número é a única prova visual de remoção; um re-render mantém a contagem.
+    contagemAnterior: 0,
     regiaoConfiavel: false,
     herdados: [],
     arquivosLidos: null,
@@ -1254,6 +1270,57 @@
     return Boolean(registro && registro.ativo && estado.anexos.indexOf(registro) >= 0);
   }
 
+  /**
+   * DIAGNÓSTICO DO CICLO DE VIDA — metadados apenas.
+   *
+   * Cada anexo tem um identificador técnico (`registro.id`, opaco, nunca o
+   * nome do arquivo). As transições usam nomes estáveis para que uma perda de
+   * resultado possa ser reconstruída: ATTACH_DETECTED, FILE_CAPTURED,
+   * ANALYSIS_STARTED, ANALYSIS_COMPLETED, RESULT_APPLIED, ATTACHMENT_REMOVED,
+   * RESULT_DISCARDED e ANALYSIS_FAILED. Nunca registra texto extraído, nome de
+   * arquivo, URL, prompt ou credencial.
+   */
+  function estadoDoRegistro(registro) {
+    if (!registro) return "ausente";
+    if (!registro.ativo) return "removido";
+    if (registro.status === "aguardando" || registro.status === "lendo") return "aguardando";
+    if (registro.status === "analisando") return "analisando";
+    if (registro.status === "pronto") return "analisado";
+    return "nao-verificado";
+  }
+
+  function eventoDeAnexo(registro, evento, dados) {
+    var extra = dados || {};
+    registrarDiagnostico(evento, {
+      anexo: registro ? registro.id : extra.anexo || "",
+      tipo: registro ? registro.tipo : extra.tipo || "",
+      via: registro ? registro.via : extra.via || "",
+      estadoAnterior:
+        extra.de !== undefined ? extra.de : registro ? estadoDoRegistro(registro) : "",
+      estadoNovo:
+        extra.para !== undefined ? extra.para : registro ? estadoDoRegistro(registro) : "",
+      operacao: registro ? registro.operacao : extra.operacao || 0,
+      geracao: composicao.geracao,
+      motivo: extra.motivo || "",
+      ms: extra.ms || 0,
+      deteccoes: extra.deteccoes,
+    });
+  }
+
+  /** Muda o estado do registro registrando a transição (de → para). */
+  function mudarEstado(registro, status, evento, motivo, dados) {
+    var antes = estadoDoRegistro(registro);
+    registro.status = status;
+    var extra = dados || {};
+    eventoDeAnexo(registro, evento, {
+      de: antes,
+      para: estadoDoRegistro(registro),
+      motivo: motivo || "",
+      ms: extra.ms || 0,
+      deteccoes: extra.deteccoes,
+    });
+  }
+
   function classificarArquivo(arquivo) {
     if (!arquivo) return null;
     var tipo = String(arquivo.type || "").toLowerCase();
@@ -1278,13 +1345,45 @@
       registrarDiagnostico("limite", { limite: MAXIMO_ANEXOS });
       return false;
     }
-    if (composicao.arquivosLidos) {
-      if (composicao.arquivosLidos.has(arquivo)) return false;
-      composicao.arquivosLidos.add(arquivo);
+    var arquivosLidos = garantirArquivosLidos();
+    if (arquivosLidos) {
+      if (arquivosLidos.has(arquivo)) return false;
+      arquivosLidos.add(arquivo);
     }
 
     var origem = opcoes || {};
     var provisorio = Boolean(origem.provisorio);
+
+    // A mesma anexação chega duas vezes: pelo evento de colagem/arraste e pelo
+    // `change` do input da ferramenta. Reaproveita o registro provisório em
+    // vez de analisar o mesmo arquivo duas vezes — e de depois remover um dos
+    // dois, o que fazia o alerta oscilar.
+    if (!provisorio) {
+      for (var repetido = 0; repetido < estado.anexos.length; repetido++) {
+        var anterior = estado.anexos[repetido];
+        if (!anterior.ativo || !anterior.provisorio) continue;
+        if (anterior.tipo !== tipo) continue;
+        if (anterior.tamanho !== (Number(arquivo.size) || 0)) continue;
+        if (arquivo.name && anterior.nome !== arquivo.name) continue;
+        var antesDaUniao = estadoDoRegistro(anterior);
+        anterior.provisorio = false;
+        anterior.presenca = "confirmada";
+        anterior.via = anterior.via || via;
+        // Os bytes do evento autorizado já bastam para analisar: não espera o
+        // desenho do chip, que pode não ser reconhecível nesta ferramenta.
+        if (anterior.bytesLidos) processarRegistro(anterior);
+        eventoDeAnexo(anterior, "ATTACH_DETECTED", {
+          de: antesDaUniao,
+          para: estadoDoRegistro(anterior),
+          motivo: "mesmo arquivo do evento nativo",
+          via: anterior.via,
+        });
+        analisar();
+        agendarSincronizacaoDeAnexos();
+        return true;
+      }
+    }
+
     var registro = {
       id: criarId(),
       nome: arquivo.name || (tipo === "imagem" ? "imagem-anexada.png" : "documento.pdf"),
@@ -1304,7 +1403,13 @@
       rotuloVisual: origem.rotulo || "",
       provisorio: provisorio,
       presenca: provisorio ? "pendente" : "confirmada",
+      tamanho: Number(arquivo.size) || 0,
+      // Quando o gerenciador viu este anexo desenhado no compositor. Só um
+      // anexo que já foi desenhado pode ser removido por ausência visual.
+      vistoEm: 0,
       faltas: 0,
+      primeiraFaltaEm: 0,
+      ultimaFaltaEm: 0,
       fonte: arquivo,
       base64: "",
       bytesLidos: false,
@@ -1317,14 +1422,22 @@
     composicao.versao++;
     estado.anexoNaoVerificado = false;
     estado.bannerOculto = false;
-    registrarDiagnostico("capturado", {
-      tipo: tipo,
-      via: registro.via,
-      obteveFile: true,
-      bytes: arquivo.size,
+    eventoDeAnexo(registro, "ATTACH_DETECTED", {
+      de: "ausente",
+      para: estadoDoRegistro(registro),
+      motivo: provisorio ? "colagem/arraste" : "seleção de arquivo",
+    });
+    eventoDeAnexo(registro, "FILE_CAPTURED", {
+      de: estadoDoRegistro(registro),
+      para: estadoDoRegistro(registro),
+      motivo: "File do evento nativo",
     });
     // O aviso precisa declarar "analisando" enquanto a extração não termina.
     analisar();
+    // Leitura imediata do compositor: o registro nasce já ligado ao chip que a
+    // ferramenta desenhou. Sem isso, uma remoção logo após a anexação podia
+    // acontecer antes de o Sentinela ver o anexo como representado.
+    sincronizarComposicao("captura");
     agendarSincronizacaoDeAnexos();
     lerBytes(registro);
     return true;
@@ -1335,20 +1448,18 @@
     var arquivo = registro.fonte;
     if (!arquivo) return;
     if (arquivo.size > LIMITE_ARQUIVO) {
-      registro.status = "erro";
+      mudarEstado(registro, "erro", "ANALYSIS_FAILED", "arquivo grande");
       registro.erro = "arquivo grande";
       registro.fonte = null;
-      registrarDiagnostico("falha", { tipo: registro.tipo, motivo: "arquivo grande" });
       analisar();
       return;
     }
     var leitor = new FileReader();
     leitor.onerror = function () {
       if (!registroAtivo(registro)) return;
-      registro.status = "erro";
+      mudarEstado(registro, "erro", "ANALYSIS_FAILED", "falha ao ler os bytes");
       registro.erro = "falha ao ler";
       registro.fonte = null;
-      registrarDiagnostico("falha", { tipo: registro.tipo, motivo: "leitura" });
       analisar();
     };
     leitor.onload = function () {
@@ -1358,8 +1469,9 @@
       registro.bytesLidos = true;
       // Os bytes já estão na memória da aba: o File não é mais necessário.
       registro.fonte = null;
-      if (registro.status === "aguardando") {
-        // Colagem/arraste: espera a ferramenta desenhar o anexo.
+      if (registro.status === "aguardando" && registro.provisorio) {
+        // Colagem/arraste: espera a ferramenta desenhar o anexo. Um arquivo
+        // vindo do evento autorizado (input, restauração) não espera o chip.
         analisar();
         return;
       }
@@ -1377,7 +1489,7 @@
     if (registro.status !== "aguardando" && registro.status !== "lendo") return;
     if (!registro.bytesLidos) return;
     if (!registro.base64) {
-      registro.status = "erro";
+      mudarEstado(registro, "erro", "ANALYSIS_FAILED", "arquivo vazio");
       registro.erro = "arquivo vazio";
       analisar();
       return;
@@ -1398,7 +1510,9 @@
     registro.base64 = null;
     registro.bytesLidos = false;
     registro.fonte = null;
-    registro.status = "analisando";
+    mudarEstado(registro, "analisando", "ANALYSIS_STARTED", "extração local", {
+      ms: 0,
+    });
     registro.erro = null;
     analisar();
 
@@ -1410,14 +1524,19 @@
       function () {
         if (concluido) return;
         concluido = true;
-        if (!resultadoValido(registro, operacao, geracao)) return;
-        registro.status = "erro";
-        registro.erro = "tempo esgotado";
-        registrarDiagnostico("falha", {
-          tipo: registro.tipo,
-          motivo: "timeout",
+        if (!resultadoValido(registro, operacao, geracao)) {
+          eventoDeAnexo(registro, "RESULT_DISCARDED", {
+            de: "analisando",
+            para: estadoDoRegistro(registro),
+            motivo: "operação substituída",
+            ms: Date.now() - inicio,
+          });
+          return;
+        }
+        mudarEstado(registro, "erro", "ANALYSIS_FAILED", "tempo esgotado", {
           ms: Date.now() - inicio,
         });
+        registro.erro = "tempo esgotado";
         analisar();
       },
       registro.tipo === "pdf" ? 40000 : 25000,
@@ -1439,32 +1558,29 @@
           concluido = true;
           clearTimeout(prazo);
           if (!resultadoValido(registro, operacao, geracao)) {
-            registrarDiagnostico("descartado", {
-              tipo: registro.tipo,
-              motivo: "fora da composição",
+            eventoDeAnexo(registro, "RESULT_DISCARDED", {
+              de: "analisando",
+              para: estadoDoRegistro(registro),
+              motivo: "fora da composição atual",
+              ms: Date.now() - inicio,
             });
             return;
           }
           var duracao = Date.now() - inicio;
           if (chrome.runtime.lastError) {
-            registro.status = "erro";
-            registro.erro = "extensão indisponível";
-            registrarDiagnostico("falha", {
-              tipo: registro.tipo,
-              motivo: "contexto",
+            mudarEstado(registro, "erro", "ANALYSIS_FAILED", "extensão indisponível", {
               ms: duracao,
             });
+            registro.erro = "extensão indisponível";
             analisar();
             return;
           }
           if (!resposta || resposta.ok === false) {
-            registro.status = "erro";
-            registro.erro = (resposta && resposta.erro) || "falha ao ler";
-            registrarDiagnostico("falha", {
-              tipo: registro.tipo,
-              motivo: registro.erro,
+            var motivoFalha = (resposta && resposta.erro) || "falha ao ler";
+            mudarEstado(registro, "erro", "ANALYSIS_FAILED", motivoFalha, {
               ms: duracao,
             });
+            registro.erro = motivoFalha;
             analisar();
             return;
           }
@@ -1472,8 +1588,9 @@
           var texto = String(resposta.texto || "");
           if (!texto.trim()) {
             // Sem texto legível não é o mesmo que "sem dados sensíveis".
-            registro.status = "vazio";
-            registrarDiagnostico("sem-texto", { tipo: registro.tipo, ms: duracao });
+            mudarEstado(registro, "vazio", "ANALYSIS_COMPLETED", "sem texto legível", {
+              ms: duracao,
+            });
             analisar();
             return;
           }
@@ -1483,10 +1600,15 @@
             ? engine.analisarTexto(texto, estado.config.regras || []).deteccoes
             : [];
           registro.caracteres = texto.length;
-          registro.status = "pronto";
           registro.regrasDesatualizadas = false;
-          registrarDiagnostico("analisado", {
-            tipo: registro.tipo,
+          mudarEstado(registro, "pronto", "ANALYSIS_COMPLETED", "leitura concluída", {
+            ms: duracao,
+            deteccoes: registro.deteccoes.length,
+          });
+          eventoDeAnexo(registro, "RESULT_APPLIED", {
+            de: "analisando",
+            para: "analisado",
+            motivo: "resultado associado à composição atual",
             ms: duracao,
             deteccoes: registro.deteccoes.length,
           });
@@ -1503,13 +1625,14 @@
     }
   }
 
-  function resultadoValido(registro, operacao, geracao) {
-    return (
-      registroAtivo(registro) &&
-      registro.operacao === operacao &&
-      registro.geracao === geracao &&
-      geracao === composicao.geracao
-    );
+  /**
+   * Um resultado só é aplicável ao registro que o pediu, enquanto ele ainda
+   * estiver na composição. Uma nova geração (nova conversa) já desativou os
+   * registros em `limparComposicao`; exigir `geracao === composicao.geracao`
+   * descartava resultados válidos de anexos que não mudaram.
+   */
+  function resultadoValido(registro, operacao) {
+    return registroAtivo(registro) && registro.operacao === operacao;
   }
 
   /**
@@ -1592,6 +1715,9 @@
     registro.assinaturaVisual = observacao.assinatura;
     if (observacao.rotulo) registro.rotuloVisual = observacao.rotulo;
     registro.faltas = 0;
+    registro.primeiraFaltaEm = 0;
+    registro.ultimaFaltaEm = 0;
+    registro.vistoEm = Date.now();
     registro.provisorio = false;
     registro.presenca = "confirmada";
     // Desenhado no compositor: a análise local pode começar.
@@ -1604,6 +1730,7 @@
    */
   function soltarRegistro(registro, motivo) {
     if (!registro) return false;
+    var anterior = estadoDoRegistro(registro);
     registro.ativo = false;
     registro.fonte = null;
     registro.base64 = null;
@@ -1611,8 +1738,9 @@
       return atual !== registro;
     });
     composicao.versao++;
-    registrarDiagnostico("removido", {
-      tipo: registro.tipo,
+    eventoDeAnexo(registro, "ATTACHMENT_REMOVED", {
+      de: anterior,
+      para: "removido",
       motivo: motivo || "composição",
     });
     return true;
@@ -1780,15 +1908,24 @@
     return true;
   }
 
+  /**
+   * O conjunto de `File` já tratados existe desde a primeira captura. Sem ele,
+   * um arquivo ainda no input da página voltava como um segundo registro do
+   * mesmo anexo.
+   */
+  function garantirArquivosLidos() {
+    if (composicao.arquivosLidos) return composicao.arquivosLidos;
+    try {
+      composicao.arquivosLidos = new WeakSet();
+    } catch (erro) {
+      composicao.arquivosLidos = null;
+    }
+    return composicao.arquivosLidos;
+  }
+
   /** Repõe anexos que a própria página restaurou em um input de arquivo. */
   function restaurarDoInput() {
-    if (!composicao.arquivosLidos) {
-      try {
-        composicao.arquivosLidos = new WeakSet();
-      } catch (erro) {
-        composicao.arquivosLidos = null;
-      }
-    }
+    garantirArquivosLidos();
     var capturados = 0;
     consultarCampo('input[type="file"]').forEach(function (entrada) {
       var arquivos = null;
@@ -1843,10 +1980,14 @@
   /**
    * GERENTE: iguala `estado.anexos` ao desenho atual do compositor.
    *
-   * Leitura confiável + duas confirmações espaçadas = representação removida.
-   * Sem qualquer representação (input sem chip), três leituras confiáveis e
-   * 1,5 s de idade. Item provisório (colagem/arraste ainda não desenhado) cai
-   * depois do descanso e de duas leituras, ou no teto de confirmação.
+   * Remoção exige prova visual: a faixa da ferramenta desenhou MENOS itens do
+   * que o Sentinela tem registros. Quando a contagem cai em relação à leitura
+   * anterior, a remoção é aplicada na hora. Sem queda, um anexo já visto desenhado
+   * ainda precisa de duas confirmações espaçadas (≥300 ms entre leituras e
+   * ≥900 ms de ausência) — nunca duas sincronizações do mesmo quadro. Um anexo
+   * que o Sentinela jamais viu desenhado permanece: falta de reconhecimento
+   * visual não é prova de remoção. Item provisório (colagem/arraste ainda não
+   * desenhado) cai depois do descanso e de duas leituras, ou no teto.
    */
   function sincronizarAgora(motivo) {
     var detalhe = regiaoDoCompositorDetalhada();
@@ -1878,13 +2019,68 @@
       });
     }
 
+    // RECONCILIAÇÃO DE SOBRAS. Se restou a mesma quantidade de registros e de
+    // representações não casadas, a ferramenta redesenhou o mesmo anexo (novo
+    // nó, novo nome, nova URL de miniatura). Casar os dois lados preserva o
+    // resultado e evita criar um segundo registro para o mesmo arquivo.
+    var sobrasDeRegistro = estado.anexos.filter(function (registro) {
+      return !casados[registro.id] && !registro.provisorio;
+    });
+    var sobrasVisuais = [];
+    for (var v = 0; v < observacoes.length; v++) {
+      if (!usadas[v]) sobrasVisuais.push(v);
+    }
+    if (sobrasDeRegistro.length && sobrasDeRegistro.length === sobrasVisuais.length) {
+      sobrasDeRegistro.forEach(function (registro) {
+        var alvo = -1;
+        for (var w = 0; w < sobrasVisuais.length; w++) {
+          if (usadas[sobrasVisuais[w]]) continue;
+          var candidata = observacoes[sobrasVisuais[w]];
+          if (candidata.tipo === registro.tipo || candidata.tipo === "arquivo") {
+            alvo = sobrasVisuais[w];
+            break;
+          }
+        }
+        if (alvo < 0) return;
+        usadas[alvo] = true;
+        casados[registro.id] = true;
+        aplicarPresenca(registro, observacoes[alvo]);
+        registrarDiagnostico("vinculo-restaurado", {
+          anexo: registro.id,
+          tipo: registro.tipo,
+          motivo: "representação redesenhada",
+        });
+      });
+    }
+
+    // Quantos anexos a ferramenta deixou de desenhar. Só existe remoção quando
+    // a faixa mostra MENOS itens do que o Sentinela tem registros: um re-render
+    // mantém a contagem e não pode apagar resultado nenhum.
+    var contagemAnterior = composicao.contagemAnterior;
+    var ativosNaComposicao = estado.anexos.filter(function (registro) {
+      return !registro.provisorio;
+    });
+    var faltandoNaTela = ativosNaComposicao.length - observacoes.length;
+    // A faixa perdeu itens desde a leitura anterior. Essa é a prova visual de
+    // remoção usada pelo controle nativo da ferramenta. Sem ela, a falta de
+    // casamento é falha de identificação (miniatura trocada, nome truncado,
+    // chip ainda não pintado) e nenhum resultado é descartado.
+    var perdeuItensNaTela = contagemAnterior > observacoes.length;
+    composicao.contagemAnterior = observacoes.length;
+
+    var agora = Date.now();
     var removidos = 0;
+
     estado.anexos.slice().forEach(function (registro) {
-      if (casados[registro.id]) return;
-      registro.faltas = (registro.faltas || 0) + 1;
-      var idade = Date.now() - registro.criadoEm;
+      if (casados[registro.id]) {
+        registro.faltas = 0;
+        registro.primeiraFaltaEm = 0;
+        return;
+      }
+      var idade = agora - registro.criadoEm;
 
       if (registro.provisorio) {
+        registro.faltas = (registro.faltas || 0) + 1;
         var desistir =
           idade >= PRAZO_CONFIRMACAO_ANEXO ||
           (confiavel && idade >= DESCANSO_COLAGEM && registro.faltas >= 2);
@@ -1902,27 +2098,53 @@
         return;
       }
 
-      if (!confiavel) return;
-      if (registro.ancora) {
-        if (registro.faltas >= LEITURAS_PARA_REMOVER) {
-          soltarRegistro(registro, "representação ausente");
-          removidos++;
-        } else {
-          agendarSincronizacaoDeAnexos(true);
-        }
-        return;
+      // Uma leitura só conta como confirmação se for independente no tempo.
+      // Sincronizações disparadas pelo mesmo MutationObserver, no mesmo quadro,
+      // não são confirmações separadas.
+      var podeContar =
+        !registro.ultimaFaltaEm ||
+        agora - registro.ultimaFaltaEm >= INTERVALO_MINIMO_ENTRE_LEITURAS;
+      if (podeContar) {
+        registro.faltas = (registro.faltas || 0) + 1;
+        registro.ultimaFaltaEm = agora;
       }
+      if (!registro.primeiraFaltaEm) registro.primeiraFaltaEm = agora;
+      if (!confiavel) return;
 
-      // Selecionado por input e nunca desenhado: sem representação viva não
-      // há prova de presença. Só sai depois de três leituras e da idade
-      // mínima, para não punir um re-render que ainda vai montar o chip.
-      if (registro.faltas < LEITURAS_SEM_ANCORA) {
+      // Só existe remoção quando a faixa mostra menos itens do que registros.
+      if (faltandoNaTela <= 0) {
         if (registro.faltas === 1) agendarSincronizacaoDeAnexos(true);
         return;
       }
-      if (idade < IDADE_MINIMA_SEM_ANCORA) return;
-      if (registro.status === "lendo" || registro.status === "analisando") return;
-      soltarRegistro(registro, "sem representação visual");
+
+      // A ferramenta apagou itens da faixa agora: a remoção está provada pela
+      // contagem, sem depender de reconhecer o item que sobrou.
+      if (perdeuItensNaTela) {
+        soltarRegistro(registro, "faixa perdeu o item");
+        removidos++;
+        return;
+      }
+
+      // Sem queda visível, um anexo que nunca foi desenhado permanece: falta de
+      // reconhecimento visual não é prova de remoção. A exceção é a faixa
+      // inteiramente vazia por tempo demais (arquivo que a ferramenta não
+      // anexou); aí o registro sai para não prender o aviso.
+      if (!registro.vistoEm) {
+        if (observacoes.length === 0 && idade >= PRAZO_ANEXO_NAO_DESENHADO) {
+          soltarRegistro(registro, "anexo nunca representado");
+          removidos++;
+        }
+        return;
+      }
+      if ((registro.faltas || 0) < LEITURAS_PARA_REMOVER) {
+        agendarSincronizacaoDeAnexos(true);
+        return;
+      }
+      if (agora - registro.primeiraFaltaEm < JANELA_CONFIRMACAO_REMOCAO) {
+        agendarSincronizacaoDeAnexos(true);
+        return;
+      }
+      soltarRegistro(registro, "representação ausente");
       removidos++;
     });
 
@@ -4446,7 +4668,7 @@
       // Diagnóstico sob demanda (console/popup). Contém apenas metadados de
       // captura e processamento: nenhum conteúdo, nome ou texto extraído.
       if (typeof responder === "function") {
-        responder({ ok: true, eventos: estado.diagnosticoAnexos.slice(-60) });
+        responder({ ok: true, eventos: estado.diagnosticoAnexos.slice(-200) });
       }
       return;
     }

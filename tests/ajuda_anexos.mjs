@@ -133,7 +133,12 @@ export function montarJanela(host, html, opcoes = {}) {
     storage: {
       local: {
         get(_chaves, resposta) {
-          resposta({ cacheConfig: CONFIG });
+          resposta(
+            Object.assign(
+              { cacheConfig: CONFIG },
+              opcoes.diagnostico ? { diagnosticoAnexos: true } : {},
+            ),
+          );
         },
         set() {},
       },
@@ -189,6 +194,17 @@ export function aviso(doc) {
   return Array.from(host.shadowRoot.querySelectorAll(".conteudo *"))
     .map((elemento) => elemento.textContent)
     .join(" | ");
+}
+
+/** Eventos do diagnóstico técnico de anexos (apenas metadados). */
+export function diagnostico(win) {
+  let eventos = [];
+  if (typeof win.__listener === "function") {
+    win.__listener({ tipo: "DIAGNOSTICO_ANEXOS" }, {}, (resposta) => {
+      eventos = (resposta && resposta.eventos) || [];
+    });
+  }
+  return eventos;
 }
 
 export function modal(doc) {
