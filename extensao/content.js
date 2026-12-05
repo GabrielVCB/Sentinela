@@ -824,6 +824,78 @@
   // conhece seletor de ChatGPT, Gemini, Claude ou Copilot.
 
   /**
+   * Cartão de uma miniatura desenhada perto do compositor.
+   *
+   * Sobe pelo DOM enquanto o contêiner ainda cabe num cartão de anexo e para no
+   * primeiro ancestral que dê sinal de arquivo: um único nome, um controle de
+   * remover ou uma classe de anexo/prévia. Nenhum seletor de plataforma entra
+   * aqui: o sinal vale para qualquer ferramenta que desenhe a prévia fora do
+   * editor. Sem isso, a imagem do Gemini que não usa as classes conhecidas
+   * ficava invisível e nunca era analisada.
+   */
+  function cartaoDaMiniaturaProxima(imagem) {
+    if (!imagem || imagem.nodeType !== 1) return null;
+    var campo = estado.campo;
+    if (campo && (contemElemento(imagem, campo) || contemElemento(campo, imagem))) return null;
+    try {
+      if (imagem.closest("button, a, [role='button'], [role='menuitem'], [role='tab']")) return null;
+      if (imagem.closest("#sentinela-governanca-host")) return null;
+    } catch (erro) {
+      /* sem closest: segue com as medidas */
+    }
+    if (emRegiaoDeMensagem(imagem) && !emCompositor(imagem)) return null;
+    var medidaDaImagem = medidas(imagem);
+    // Miniatura ainda carregando não tem dimensão natural, mas o cartão já
+    // existe: ela continua candidata para o carregamento ser acompanhado.
+    if (
+      !(Number(medidaDaImagem.width) >= 24 && Number(medidaDaImagem.height) >= 24) &&
+      imagem.complete !== false
+    ) {
+      return null;
+    }
+    var melhor = null;
+    var no = imagem;
+    for (var passos = 0; passos < 5; passos++) {
+      var pai = paiNoDom(no);
+      if (!pai || pai.nodeType !== 1) break;
+      if (campo && (contemElemento(pai, campo) || contemElemento(campo, pai))) break;
+      if (ehRegiaoDeComposicao(pai)) break;
+      var caixa = medidas(pai);
+      if (!(caixa.width > 0 && caixa.height > 0)) break;
+      if (caixa.width > LARGURA_MAXIMA_CHIP || caixa.height > ALTURA_MAXIMA_CHIP) break;
+      var nomes = 0;
+      try {
+        nomes = nomesDentro(pai).length;
+      } catch (erro) {
+        nomes = 0;
+      }
+      if (nomes > 1) break;
+      var controles = 0;
+      try {
+        controles = pai.querySelectorAll(
+          "button[aria-label*='remove' i], button[aria-label*='remover' i], " +
+            "button[aria-label*='excluir' i], button[aria-label*='delete' i], " +
+            "button[aria-label*='fechar' i], button[aria-label*='close' i], " +
+            "button[title*='remove' i], button[title*='remover' i]",
+        ).length;
+      } catch (erro) {
+        controles = 0;
+      }
+      var classe = "";
+      try {
+        classe =
+          String(pai.getAttribute("class") || "") + " " + String(pai.getAttribute("id") || "");
+      } catch (erro) {
+        classe = "";
+      }
+      var pareceAnexo = /attach|preview|file|upload|chip|thumb|anexo|document/i.test(classe);
+      if (nomes === 1 || controles > 0 || pareceAnexo) melhor = pai;
+      no = pai;
+    }
+    return melhor;
+  }
+
+  /**
    * Faixas de anexo desenhadas em portal, perto do compositor. Usada pelos
    * adaptadores cuja ferramenta desenha a prévia fora do contêiner do editor
    * (Gemini e Copilot). O filtro de proximidade evita tratar um painel da
@@ -839,17 +911,34 @@
     try {
       candidatos = Array.prototype.slice.call(
         raiz.querySelectorAll(
-          "[class*='attachment' i], [class*='file-preview' i], [class*='upload-preview' i], [data-testid*='attachment' i], [data-test-id*='attachment' i]",
+          "[class*='attachment' i], [class*='file-preview' i], [class*='file-chip' i], [class*='upload-preview' i], [class*='anexo' i], [data-testid*='attachment' i], [data-test-id*='attachment' i]",
         ),
       );
     } catch (erro) {
       candidatos = [];
     }
+    // A prévia pode usar classes que a integração não conhece. O cartão da
+    // própria miniatura é o sinal independente de seletor.
+    var miniaturas = [];
+    try {
+      miniaturas = Array.prototype.slice.call(raiz.querySelectorAll("img"));
+    } catch (erro) {
+      miniaturas = [];
+    }
+    for (var m = 0; m < miniaturas.length && m < 40; m++) {
+      var cartaoDaImagem = cartaoDaMiniaturaProxima(miniaturas[m]);
+      if (cartaoDaImagem && candidatos.indexOf(cartaoDaImagem) < 0) {
+        candidatos.push(cartaoDaImagem);
+      }
+    }
     var faixas = [];
-    for (var i = 0; i < candidatos.length && faixas.length < 3; i++) {
+    for (var i = 0; i < candidatos.length && faixas.length < MAXIMO_ANEXOS; i++) {
       var no = candidatos[i];
       if (!no || no.nodeType !== 1 || !no.isConnected) continue;
+      if (no === campo || (estado.campo && contemElemento(no, estado.campo))) continue;
       if (detalhe && detalhe.regiao && contemElemento(detalhe.regiao, no)) continue;
+      if (detalhe && detalhe.regiao && contemElemento(no, detalhe.regiao)) continue;
+      if (ehRegiaoDeComposicao(no)) continue;
       if (!elementoVisivel(no)) continue;
       var caixa = medidas(no);
       if (!(caixa.width > 0 && caixa.height > 0)) continue;
@@ -857,7 +946,14 @@
       if (caixa.width > Math.max(area.width * 1.5, 480)) continue;
       if (caixa.bottom < area.top - 320 || caixa.top > area.bottom + 160) continue;
       if (caixa.right < area.left - 40 || caixa.left > area.right + 40) continue;
-      faixas.push(no);
+      var repetida = false;
+      for (var f = 0; f < faixas.length; f++) {
+        if (faixas[f] === no || contemElemento(faixas[f], no)) {
+          repetida = true;
+          break;
+        }
+      }
+      if (!repetida) faixas.push(no);
     }
     return faixas;
   }
@@ -1097,7 +1193,7 @@
   var PRAZO_ANEXO_NAO_DESENHADO = 6000;
   // Etiqueta do build de diagnóstico. Não altera comportamento: serve para
   // confirmar, no navegador, que o código em execução é o deste arquivo.
-  var DIAG_BUILD = "5.0.6-fix4";
+  var DIAG_BUILD = "5.0.6-fix5";
   var INTERVALO_NOVA_CAPTURA = 20000;
   // Leitura de bytes sem fim (FileReader travado, arquivo preso, aba suspensa).
   // O vigia de operações encerra em falha declarada, nunca em "lendo…".
@@ -1509,13 +1605,44 @@
    * absorvido pelo vizinho. Também aceita o caso inverso: a âncora registrada é
    * o próprio cartão (vínculo de prévia de PDF) e contém a representação.
    */
+  /**
+   * Cartão de UM arquivo: contêiner pequeno que desenha um único nome de
+   * arquivo e não envolve o editor. É o que une a miniatura ao nome em ramos
+   * irmãos sem absorver dois chips vizinhos (que desenham dois nomes).
+   */
+  function cartaoDeUmArquivo(elemento) {
+    if (!elemento || elemento.nodeType !== 1) return null;
+    var no = elemento;
+    for (var passos = 0; passos < 4; passos++) {
+      var pai = paiNoDom(no);
+      if (!pai || pai.nodeType !== 1) return null;
+      if (estado.campo && (contemElemento(pai, estado.campo) || contemElemento(estado.campo, pai))) {
+        return null;
+      }
+      if (ehRegiaoDeComposicao(pai)) return null;
+      var caixa = medidas(pai);
+      if (caixa.width > LARGURA_MAXIMA_CHIP || caixa.height > ALTURA_MAXIMA_CHIP) return null;
+      var nomes = nomesDentro(pai);
+      if (nomes.length > 1) return null;
+      if (nomes.length === 1) return pai;
+      no = pai;
+    }
+    return null;
+  }
+
   function cartaoCompartilhado(elemento, cartao, ancoras) {
     if (!elemento || !ancoras || !ancoras.length) return null;
+    var proprio = cartao || cartaoDeUmArquivo(elemento);
     for (var i = 0; i < ancoras.length; i++) {
       var ancora = ancoras[i];
       if (!ancora || ancora === elemento) continue;
       if (cartao && contemElemento(cartao, ancora)) return cartao;
       if (contemElemento(ancora, elemento)) return ancora;
+      // Miniatura e nome em ramos irmãos do MESMO cartão (o desenho do
+      // ChatGPT): o cartão tem um único nome e contém as duas representações.
+      if (proprio && (contemElemento(proprio, ancora) || contemElemento(ancora, proprio))) {
+        return proprio;
+      }
     }
     return null;
   }
@@ -1644,7 +1771,8 @@
     var regiao = detalhe ? detalhe.regiao : null;
     var observacoes = regiao ? lerComposicao(regiao) : [];
     var adaptador = adaptadorAtual();
-    if (!regiao || !adaptador || typeof adaptador.regioesDeAnexos !== "function") {
+    composicao.faixasLidas = 0;
+    if (!adaptador || typeof adaptador.regioesDeAnexos !== "function") {
       return observacoes;
     }
     var extras = [];
@@ -1653,6 +1781,9 @@
     } catch (erro) {
       extras = [];
     }
+    // A faixa em portal continua sendo lida mesmo quando o contêiner do
+    // compositor não foi reconhecido nesta leitura: a prévia pode estar
+    // desenhada e visível enquanto a região do editor está sendo recriada.
     for (var i = 0; i < extras.length; i++) {
       var raiz = extras[i];
       if (!raiz || raiz === regiao || !raiz.isConnected) continue;
@@ -1665,9 +1796,14 @@
             break;
           }
         }
-        if (!repetida) observacoes.push(adicionais[j]);
+        if (repetida) continue;
+        // Marca a origem: a única prova visual deste anexo é a faixa do
+        // adaptador. A remoção dele exige confirmação, nunca uma leitura só.
+        adicionais[j].adaptador = adaptador.id;
+        observacoes.push(adicionais[j]);
       }
     }
+    composicao.faixasLidas = extras.length;
     if (extras.length) {
       var marcaRegiao = adaptador.id + "|" + extras.length + "|" + observacoes.length;
       if (composicao.ultimaMarcaRegiao !== marcaRegiao) {
@@ -1886,6 +2022,22 @@
     });
   }
 
+  /**
+   * Impressão estável de um `File` recebido. A ferramenta pode reentregar o
+   * MESMO arquivo como outra instância (o objeto é reconstruído a cada
+   * repintura do cartão), e a identidade do objeto não serve para reconhecer
+   * isso: nome, tamanho e data são os mesmos em qualquer instância.
+   */
+  function impressaoDoArquivo(arquivo) {
+    if (!arquivo) return "";
+    return [
+      String(arquivo.name || ""),
+      Number(arquivo.size) || 0,
+      Number(arquivo.lastModified) || 0,
+      String(arquivo.type || "").toLowerCase(),
+    ].join("|");
+  }
+
   function classificarArquivo(arquivo) {
     if (!arquivo) return null;
     var tipo = String(arquivo.type || "").toLowerCase();
@@ -1951,9 +2103,27 @@
       }
     }
 
+    // O mesmo arquivo pode chegar de novo como OUTRA instância de `File`. Se um
+    // anexo ativo tem a mesma impressão, é o mesmo anexo: não nasce um segundo
+    // registro (era o identificador duplicado do ChatGPT no aviso).
+    var impressaoArquivo = impressaoDoArquivo(arquivo);
+    if (impressaoArquivo) {
+      for (var igual = 0; igual < estado.anexos.length; igual++) {
+        var repetidoAtivo = estado.anexos[igual];
+        if (!repetidoAtivo.ativo || repetidoAtivo.provisorio) continue;
+        if (repetidoAtivo.impressaoArquivo !== impressaoArquivo) continue;
+        repetidoAtivo.via = repetidoAtivo.via || via;
+        if (repetidoAtivo.bytesLidos) processarRegistro(repetidoAtivo);
+        analisar();
+        agendarSincronizacaoDeAnexos();
+        return false;
+      }
+    }
+
     var registro = {
       id: criarId(),
       nome: arquivo.name || (tipo === "imagem" ? "imagem-anexada.png" : "documento.pdf"),
+      impressaoArquivo: impressaoArquivo,
       tipo: tipo,
       via: via || "colar",
       mime: String(arquivo.type || ""),
@@ -1971,6 +2141,7 @@
       provisorio: provisorio,
       presenca: provisorio ? "pendente" : "confirmada",
       tamanho: Number(arquivo.size) || 0,
+      representacaoNaFaixa: false,
       // Quando o gerenciador viu este anexo desenhado no compositor. Só um
       // anexo que já foi desenhado pode ser removido por ausência visual.
       vistoEm: 0,
@@ -2339,6 +2510,7 @@
   function aplicarPresenca(registro, observacao) {
     registro.ancora = observacao.elemento;
     registro.ancoraImagem = observacao.origem || "";
+    registro.representacaoNaFaixa = Boolean(observacao.adaptador);
     registro.chaveVisual = observacao.chave;
     registro.assinaturaVisual = observacao.assinatura;
     if (observacao.rotulo) registro.rotuloVisual = observacao.rotulo;
@@ -2417,6 +2589,37 @@
   }
 
   /**
+   * A representação já pertence a um registro ativo? Nome igual, a própria
+   * âncora ou o mesmo cartão de UM arquivo. Um arquivo diferente (outro nome)
+   * continua sendo pendência de verdade.
+   */
+  function observacaoJaRepresentada(observacao) {
+    if (!observacao) return false;
+    var rotulo = normalizarRotulo(observacao.rotulo);
+    for (var i = 0; i < estado.anexos.length; i++) {
+      var registro = estado.anexos[i];
+      if (!registro || !registro.ativo) continue;
+      var nomes = [registro.nome, registro.rotuloVisual]
+        .map(normalizarRotulo)
+        .filter(function (nome) {
+          return Boolean(nome);
+        });
+      if (rotulo) {
+        for (var n = 0; n < nomes.length; n++) {
+          if (mesmoNome(rotulo, nomes[n])) return true;
+        }
+      }
+      if (observacao.elemento === registro.ancora) return true;
+      if (!observacao.imagem) continue;
+      var cartao = observacao.cartao || cartaoDeUmArquivo(observacao.elemento);
+      if (!cartao) continue;
+      if (registro.ancora && contemElemento(cartao, registro.ancora)) return true;
+      if (registro.cartaoVisual && contemElemento(cartao, registro.cartaoVisual)) return true;
+    }
+    return false;
+  }
+
+  /**
    * Pendências visíveis: anexos desenhados que ainda não têm registro (bytes
    * em captura, PDF sem File ou captura que falhou). A contagem é por anexo
    * lógico, nunca por elemento do DOM.
@@ -2427,6 +2630,9 @@
     var proximas = [];
     for (var i = 0; i < observacoes.length; i++) {
       if (usadas[i]) continue;
+      // O mesmo arquivo já tem registro: não é uma segunda pendência. Sem isso,
+      // o aviso listava o anexo analisado e um clone "lendo…" (ChatGPT).
+      if (observacaoJaRepresentada(observacoes[i])) continue;
       var chave = observacoes[i].chave;
       var desde = agora;
       for (var k = 0; k < anteriores.length; k++) {
@@ -2496,6 +2702,22 @@
     composicao.falhas[origem] = { em: Date.now() };
     var chaves = Object.keys(composicao.falhas);
     if (chaves.length > 24) delete composicao.falhas[chaves[0]];
+  }
+
+  /** Agenda uma nova leitura quando a miniatura termina de carregar. */
+  function observarCargaDaMiniatura(imagem) {
+    if (!imagem || imagem.__sentinelaCarga) return;
+    try {
+      imagem.__sentinelaCarga = true;
+    } catch (erro) {
+      return;
+    }
+    var repetir = function () {
+      if (estado.encerrado) return;
+      agendarSincronizacaoDeAnexos(true);
+    };
+    imagem.addEventListener("load", repetir, { once: true });
+    imagem.addEventListener("error", repetir, { once: true });
   }
 
   /**
@@ -2571,6 +2793,18 @@
       if (blob && blob.pendente) return;
       if (!observacao.elemento || !observacao.elemento.isConnected) return;
       if (!blob || !blob.size || blob.size > LIMITE_ARQUIVO) {
+        // A prévia pode estar sendo carregada quando a captura começa. A falha
+        // é do instante, não do arquivo: espera o `load` e tenta de novo, em
+        // vez de bloquear a captura por 20 s e deixar a imagem sem análise.
+        if (observacao.imagem && observacao.imagem.complete === false) {
+          registrarDiagnostico("CAPTURE_VISUAL_FAILED", {
+            cartao: identidadeDoElemento(observacao.imagem),
+            tipo: observacao.tipo,
+            motivo: "imagem ainda carregando",
+          });
+          observarCargaDaMiniatura(observacao.imagem);
+          return;
+        }
         registrarDiagnostico("CAPTURE_VISUAL_FAILED", {
           cartao: identidadeDoElemento(observacao.imagem),
           tipo: observacao.tipo,
@@ -2929,6 +3163,7 @@
         registro.ultimaFaltaEm = 0;
         registro.provisorio = false;
         registro.presenca = "confirmada";
+        registro.representacaoNaFaixa = Boolean(observacoes[indice].adaptador);
         registrarDiagnostico("VINCULO_PREVIA", {
           anexo: registro.id,
           tipo: registro.tipo,
@@ -2949,11 +3184,20 @@
     });
     var itensVisiveis = Math.max(0, observacoes.length - representacoes);
     var faltandoNaTela = ativosNaComposicao.length - itensVisiveis;
+    // A contagem só é comparável na MESMA região: um re-render que troca o
+    // contêiner não pode transformar a diferença de lugares em prova de
+    // remoção (era o alerta que sumia sozinho no Gemini).
+    var faixasAgora = Number(composicao.faixasLidas) || 0;
+    var faixasAntes = Number(composicao.faixasAnteriores) || 0;
+    var mesmaRegiao = Boolean(regiao) && composicao.regiaoAnterior === regiao;
+    var faixaObservada = faixasAgora > 0 || faixasAntes > 0;
+    composicao.regiaoAnterior = regiao;
+    composicao.faixasAnteriores = faixasAgora;
     // A faixa perdeu itens desde a leitura anterior. Essa é a prova visual de
     // remoção usada pelo controle nativo da ferramenta. Sem ela, a falta de
     // casamento é falha de identificação (miniatura trocada, nome truncado,
     // chip ainda não pintado) e nenhum resultado é descartado.
-    var perdeuItensNaTela = contagemAnterior > itensVisiveis;
+    var perdeuItensNaTela = mesmaRegiao && contagemAnterior > itensVisiveis;
     composicao.contagemAnterior = itensVisiveis;
 
     var agora = Date.now();
@@ -2997,7 +3241,11 @@
         registro.ultimaFaltaEm = agora;
       }
       if (!registro.primeiraFaltaEm) registro.primeiraFaltaEm = agora;
-      if (!confiavel) return;
+      // Anexo cuja única prova visual é a faixa em portal: a leitura da faixa
+      // vale como região, mas a ausência exige confirmação espaçada. Antes, o
+      // Copilot (compositor sem contêiner nomeado) nunca removia nada.
+      var provadoPelaFaixa = Boolean(registro.representacaoNaFaixa) && faixaObservada;
+      if (!confiavel && !provadoPelaFaixa) return;
 
       // Só existe remoção quando a faixa mostra menos itens do que registros.
       if (faltandoNaTela <= 0) {
@@ -3005,10 +3253,30 @@
         return;
       }
 
-      // A ferramenta apagou itens da faixa agora: a remoção está provada pela
-      // contagem, sem depender de reconhecer o item que sobrou.
-      if (perdeuItensNaTela) {
+      // A ferramenta apagou itens da faixa agora, na mesma região: a remoção
+      // está provada pela contagem, sem depender de reconhecer o que sobrou.
+      if (perdeuItensNaTela && !provadoPelaFaixa) {
         soltarRegistro(registro, "faixa perdeu o item");
+        removidos++;
+        return;
+      }
+
+      // Na faixa em portal a contagem é a única evidência: uma leitura isolada
+      // pode ser a repintura da prévia. Duas leituras espaçadas confirmam.
+      if (provadoPelaFaixa && (registro.faltas || 0) < LEITURAS_PARA_REMOVER) {
+        agendarSincronizacaoDeAnexos(true);
+        return;
+      }
+      if (
+        provadoPelaFaixa &&
+        agora - registro.primeiraFaltaEm < JANELA_CONFIRMACAO_REMOCAO
+      ) {
+        agendarSincronizacaoDeAnexos(true);
+        return;
+      }
+
+      if (provadoPelaFaixa) {
+        soltarRegistro(registro, "faixa do adaptador confirma a remoção");
         removidos++;
         return;
       }
