@@ -636,6 +636,33 @@ function enviarParaOffscreen(mensagem) {
   });
 }
 
+const LIMITE_PREVIA = 8 * 1024 * 1024;
+
+async function baixarPreviaImagem(url) {
+  if (!/^https?:\/\//i.test(String(url || ""))) return { ok: false, motivo: "url inválida" };
+  try {
+    const resposta = await fetch(url, { credentials: "omit", cache: "force-cache" });
+    if (!resposta || !resposta.ok) return { ok: false, motivo: "origem recusou" };
+    const mime = String((resposta.headers && resposta.headers.get("content-type")) || "image/png").split(";")[0].trim();
+    if (mime && !/^image\//i.test(mime)) return { ok: false, motivo: "não é imagem" };
+    const bytes = new Uint8Array(await resposta.arrayBuffer());
+    if (!bytes.length || bytes.length > LIMITE_PREVIA) return { ok: false, motivo: "tamanho inválido" };
+    let binario = "";
+    const passo = 0x8000;
+    for (let i = 0; i < bytes.length; i += passo) {
+      binario += String.fromCharCode.apply(null, bytes.subarray(i, i + passo));
+    }
+    return {
+      ok: true,
+      mime: mime || "image/png",
+      bytes: bytes.length,
+      dados: "data:" + (mime || "image/png") + ";base64," + btoa(binario),
+    };
+  } catch (erro) {
+    return { ok: false, motivo: "falha ao buscar a prévia" };
+  }
+}
+
 async function extrairAnexo(anexo) {
   if (!anexo || !anexo.dados) {
     return { ok: false, erro: "Anexo vazio." };
@@ -1124,6 +1151,14 @@ chrome.runtime.onMessage.addListener(function (mensagem, remetente, responder) {
 
       if (mensagem.tipo === "EXTRAIR_ANEXO") {
         responder(await extrairAnexo(mensagem.anexo || {}));
+        return;
+      }
+
+      // Bytes de uma prévia que a própria ferramenta já carregou (Gemini serve
+      // a miniatura por https). O worker tem permissão de host; o content
+      // script sofre CORS da página. Só lê, não envia nada a servidor algum.
+      if (mensagem.tipo === "BAIXAR_PREVIA") {
+        responder(await baixarPreviaImagem(mensagem.url || ""));
         return;
       }
 

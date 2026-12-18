@@ -66,7 +66,7 @@ const HTML_CHATGPT = `
   </form>`;
 
 /** `div.attachment > (div.thumb > img) + (div.info > span[nome]) + button`. */
-function cartaoComFalha(doc, nome) {
+function cartaoComFalha(doc, nome, comFalha = true) {
   const cartao = doc.createElement("div");
   cartao.className = "attachment";
   cartao.dataset.largura = "300";
@@ -92,8 +92,8 @@ function cartaoComFalha(doc, nome) {
   const falha = doc.createElement("div");
   falha.dataset.largura = "200";
   falha.dataset.altura = "24";
-  falha.textContent = "Falha no upload";
-  info.appendChild(falha);
+  falha.textContent = comFalha ? "Falha no upload" : "";
+  if (comFalha) info.appendChild(falha);
   cartao.appendChild(info);
   const remover = doc.createElement("button");
   remover.setAttribute("aria-label", "Remove file");
@@ -102,8 +102,8 @@ function cartaoComFalha(doc, nome) {
   return cartao;
 }
 
-test("ChatGPT · cartão com falha de upload é UM anexo no aviso, sem chip 'lendo…' duplicado", async () => {
-  const { win, doc, eventos } = montarJanela("chatgpt.com", HTML_CHATGPT);
+test("ChatGPT · cartão com falha de upload é UM anexo, marcado como falha e sem risco ativo", async () => {
+  const { win, doc } = montarJanela("chatgpt.com", HTML_CHATGPT);
   await esperar(150);
   const nome = "WhatsApp Image 2026-12-05 at 09.32.11.png";
   cartaoComFalha(doc, nome);
@@ -111,20 +111,21 @@ test("ChatGPT · cartão com falha de upload é UM anexo no aviso, sem chip 'len
   escolher(win, doc.getElementById("anexo"), [
     avaliarArquivo(win, nome, "image/png", "foto"),
   ]);
-  await ate(() => /Risco Alto/.test(aviso(doc)), "a imagem precisa ser analisada");
+  await ate(() => /falha no upload/i.test(aviso(doc)), "a falha do cartão é declarada");
   await esperar(1500);
 
   const atuais = linhas(doc);
   assert.equal(atuais.length, 1, "um registro, não dois: " + atuais.join(" / "));
+  assert.match(atuais.join(" "), /falha no upload/i, atuais.join(" / "));
   assert.doesNotMatch(atuais.join(" "), /lendo…/, "o cartão não pode voltar como pendência");
-  assert.equal(eventos.extracoes.length, 1, "uma única extração do arquivo");
+  assert.doesNotMatch(aviso(doc), /Risco Alto/, "upload falho não é apresentado como arquivo analisado");
 });
 
 test("ChatGPT · o input relido com outro File do mesmo arquivo não cria um segundo anexo", async () => {
   const { win, doc, eventos } = montarJanela("chatgpt.com", HTML_CHATGPT);
   await esperar(150);
   const nome = "WhatsApp Image 2026-12-05 at 09.32.11.png";
-  cartaoComFalha(doc, nome);
+  cartaoComFalha(doc, nome, false);
   const entrada = doc.getElementById("anexo");
 
   escolher(win, entrada, [avaliarArquivo(win, nome, "image/png", "foto")]);
