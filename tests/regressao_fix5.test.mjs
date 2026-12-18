@@ -274,14 +274,17 @@ const PREVIA_DE_FUNDO = `
   </div>`;
 
 test("Gemini · prévia pintada como fundo CSS é analisada pelos bytes da própria URL", async () => {
-  const { win, doc, eventos } = montarJanela("gemini.google.com", PREVIA_DE_FUNDO);
+  const { win, doc, eventos } = montarJanela("gemini.google.com", PREVIA_DE_FUNDO, {
+    montar(_doc, janela) {
+      janela.fetch = () =>
+        Promise.resolve({
+          ok: true,
+          headers: { get: () => "image/png" },
+          blob: () => Promise.resolve(new janela.Blob(["bytes-da-previa"], { type: "image/png" })),
+        });
+    },
+  });
   await esperar(200);
-  win.fetch = () =>
-    Promise.resolve({
-      ok: true,
-      headers: { get: () => "image/png" },
-      blob: () => Promise.resolve(new win.Blob(["bytes-da-previa"], { type: "image/png" })),
-    });
 
   await ate(
     () => linhas(doc).some((linha) => /1 tipo/.test(linha)),

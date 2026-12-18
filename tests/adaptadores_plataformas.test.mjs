@@ -207,7 +207,8 @@ test("Gemini · prévia https é analisada pelos bytes da integração", async (
   await ate(() => eventos.extracoes.length === 1, "a imagem é encaminhada ao processamento local");
   await esperar(400);
 
-  assert.deepEqual(eventos.extracoes, ["imagem-anexada.png:imagem"]);
+  assert.deepEqual(eventos.extracoes, [":imagem"]);
+  assert.doesNotMatch(linhas(doc).join(" "), /imagem-anexada\.png/);
   const http = eventosDe(win, "PREVIA_HTTP");
   assert.equal(http.length, 1, "o caminho de bytes da integração foi usado");
   assert.equal(http[0].ok, true, "os bytes vieram da própria prévia");

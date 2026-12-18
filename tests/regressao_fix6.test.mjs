@@ -229,7 +229,8 @@ test("ChatGPT · prévia capturada antes do File é assumida pelo arquivo origin
   cartaoChatGPT(doc, "previa", "", false);
   await ate(() => eventos.extracoes.length === 1, "a prévia é capturada");
   await ate(() => /Risco Alto/.test(aviso(doc)), "a prévia é analisada");
-  assert.match(linhas(doc).join(" "), /imagem-anexada\.png/);
+  assert.match(linhas(doc).join(" "), /anexo sem nome/);
+  assert.doesNotMatch(linhas(doc).join(" "), /imagem-anexada\.png/);
 
   escolher(win, doc.getElementById("anexo"), [
     avaliarArquivo(win, "original.png", "image/png", "foto"),
@@ -390,7 +391,7 @@ test("Gemini · miniatura recriada durante a análise preserva o resultado", asy
   simularCanvas(win);
   const faixa = faixaDoGemini(doc);
   desenharPreviaGemini(doc, "m1", MINIATURA, faixa);
-  await esperar(350);
+  await ate(() => eventos.extracoes.length === 1, "a captura começou", 1500);
   assert.equal(eventos.extracoes.length, 1, "a captura começou");
 
   // A miniatura definitiva substitui o nó temporário com outra origem.

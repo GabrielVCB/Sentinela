@@ -1066,6 +1066,32 @@
     return new Blob([bytes], { type: mime || "image/png" });
   }
 
+  var PRAZO_PREVIA_MS = 2500;
+
+  /** Guarda o resultado de cada estratégia de captura da prévia (sem URL). */
+  function registrarTentativaPrevia(origem, estrategia, ok, erroTecnico, motivo, ms) {
+    if (!origem) return;
+    if (!composicao.previaTentativas) composicao.previaTentativas = {};
+    var lista = composicao.previaTentativas[origem] || [];
+    lista.push({
+      estrategia: estrategia,
+      ok: Boolean(ok),
+      erroTecnico: ok ? "" : erroTecnico || "erro_local",
+      motivo: ok ? "" : motivo || "",
+      ms: ms || 0,
+    });
+    composicao.previaTentativas[origem] = lista.slice(-4);
+    var chaves = Object.keys(composicao.previaTentativas);
+    if (chaves.length > 24) delete composicao.previaTentativas[chaves[0]];
+    registrarDiagnostico("PREVIA_ESTRATEGIA", {
+      estrategia: estrategia,
+      ok: Boolean(ok),
+      erroTecnico: ok ? "" : erroTecnico || "erro_local",
+      motivo: motivo || "",
+      ms: ms || 0,
+    });
+  }
+
   /**
    * Busca a prévia pelo service worker. O `fetch` do content script sofre a
    * política de CORS da página; o worker, com permissão de host, lê a mesma
@@ -1074,81 +1100,143 @@
    */
   function buscarBytesDaImagemNoFundo(url) {
     if (!url || !chrome.runtime || typeof chrome.runtime.sendMessage !== "function") {
+      registrarTentativaPrevia(url, "worker", false, "worker_indisponivel", "service worker indisponível", 0);
       return Promise.resolve(null);
     }
+    var inicio = Date.now();
     return new Promise(function (resolver) {
       var respondido = false;
-      var concluir = function (valor) {
+      var concluir = function (valor, erroTecnico, motivo) {
         if (respondido) return;
         respondido = true;
+        registrarTentativaPrevia(url, "worker", Boolean(valor), erroTecnico, motivo, Date.now() - inicio);
         resolver(valor);
       };
       var limite = setTimeout(function () {
-        concluir(null);
-      }, 4000);
+        registrarDiagnostico("PREVIA_FUNDO", { ok: false, motivo: "tempo esgotado" });
+        concluir(null, "tempo_esgotado", "worker não respondeu no prazo");
+      }, PRAZO_PREVIA_MS);
       try {
         chrome.runtime.sendMessage({ tipo: "BAIXAR_PREVIA", url: url }, function (resposta) {
           clearTimeout(limite);
           if (chrome.runtime.lastError || !resposta || !resposta.ok || !resposta.dados) {
-            registrarDiagnostico("PREVIA_FUNDO", {
-              ok: false,
-              motivo:
-                (resposta && resposta.motivo) ||
-                (chrome.runtime.lastError ? "service worker indisponível" : "resposta inválida"),
-            });
-            concluir(null);
+            var detalhe =
+              (resposta && resposta.motivo) ||
+              (chrome.runtime.lastError ? "service worker indisponível" : "resposta inválida");
+            var codigo = /url inv|lida/i.test(detalhe)
+              ? "url_invalida"
+              : /não é imagem/i.test(detalhe)
+                ? "nao_imagem"
+                : /tamanho/i.test(detalhe)
+                  ? "arquivo_grande"
+                  : /recusou/i.test(detalhe)
+                    ? "captura_bloqueada_origem"
+                    : /indispon|worker|message port|receiving end/i.test(detalhe)
+                      ? "captura_sem_permissao"
+                      : "falha_worker";
+            registrarDiagnostico("PREVIA_FUNDO", { ok: false, motivo: detalhe });
+            concluir(null, codigo, detalhe);
             return;
           }
           try {
-            concluir(blobDeDataUrl(resposta.dados, resposta.mime));
+            concluir(blobDeDataUrl(resposta.dados, resposta.mime), "", "");
           } catch (erro) {
-            concluir(null);
+            registrarDiagnostico("PREVIA_FUNDO", { ok: false, motivo: "resposta inválida" });
+            concluir(null, "falha_worker", "bytes inválidos do worker");
           }
         });
       } catch (erro) {
         clearTimeout(limite);
-        concluir(null);
+        registrarDiagnostico("PREVIA_FUNDO", { ok: false, motivo: "service worker indisponível" });
+        concluir(null, "captura_sem_permissao", "service worker indisponível");
       }
-      setTimeout(function () {
-        if (!respondido) {
-          registrarDiagnostico("PREVIA_FUNDO", {
-            ok: false,
-            motivo: "sem resposta do service worker",
-          });
-        }
-      }, 4100);
     });
   }
 
   function buscarBytesDaImagem(url) {
-    if (typeof fetch !== "function" || !url) return Promise.resolve(null);
+    var buscarFetch =
+      typeof window !== "undefined" && typeof window.fetch === "function"
+        ? window.fetch.bind(window)
+        : typeof fetch === "function"
+          ? fetch
+          : null;
+    if (!buscarFetch || !url) {
+      registrarTentativaPrevia(url, "pagina_http", false, "http_indisponivel", "fetch indisponível", 0);
+      return Promise.resolve(null);
+    }
+    var inicio = Date.now();
+    var controlador = null;
+    var limite = null;
+    try {
+      if (typeof AbortController === "function") {
+        controlador = new AbortController();
+        limite = setTimeout(function () {
+          try {
+            controlador.abort();
+          } catch (erro) {
+            /* já encerrado */
+          }
+        }, PRAZO_PREVIA_MS);
+      }
+    } catch (erro) {
+      controlador = null;
+    }
     var pedido;
     try {
-      pedido = fetch(url, { credentials: "omit", cache: "force-cache", mode: "cors" });
+      pedido = buscarFetch(url, {
+        credentials: "omit",
+        cache: "force-cache",
+        mode: "cors",
+        signal: controlador ? controlador.signal : undefined,
+      });
     } catch (erro) {
+      if (limite) clearTimeout(limite);
+      registrarTentativaPrevia(url, "pagina_http", false, "captura_bloqueada_origem", "origem recusou a leitura", Date.now() - inicio);
+      registrarDiagnostico("PREVIA_HTTP", { ok: false, motivo: "origem recusou a leitura" });
       return Promise.resolve(null);
     }
     return Promise.resolve(pedido)
       .then(function (resposta) {
-        if (!resposta || !resposta.ok) return null;
+        if (!resposta || !resposta.ok) {
+          var status = resposta && resposta.status ? String(resposta.status) : "";
+          throw Object.assign(new Error("http_status"), { erroTecnico: "http_status", motivo: status ? "HTTP " + status : "origem recusou a leitura" });
+        }
         var tipo = "";
         try {
           tipo = String(resposta.headers && resposta.headers.get ? resposta.headers.get("content-type") : "");
         } catch (erro) {
           tipo = "";
         }
-        if (tipo && tipo.indexOf("image/") !== 0) return null;
+        if (tipo && tipo.indexOf("image/") !== 0) {
+          throw Object.assign(new Error("nao_imagem"), { erroTecnico: "nao_imagem", motivo: "resposta não é imagem" });
+        }
         return resposta.blob();
       })
       .then(function (blob) {
+        if (limite) clearTimeout(limite);
         if (!blob || !blob.size || blob.size > LIMITE_ARQUIVO) {
+          registrarTentativaPrevia(url, "pagina_http", false, "sem_bytes_previa", "sem bytes utilizáveis", Date.now() - inicio);
           registrarDiagnostico("PREVIA_HTTP", { ok: false, motivo: "sem bytes utilizáveis" });
           return null;
         }
+        registrarTentativaPrevia(url, "pagina_http", true, "", "", Date.now() - inicio);
         registrarDiagnostico("PREVIA_HTTP", { ok: true, bytes: blob.size });
         return blob;
       })
-      .catch(function () {
+      .catch(function (erro) {
+        if (limite) clearTimeout(limite);
+        var motivoErro = String((erro && erro.message) || "").toLowerCase();
+        var erroTecnico =
+          (erro && erro.erroTecnico) ||
+          (motivoErro.indexOf("abort") >= 0 ? "tempo_esgotado" : "captura_bloqueada_origem");
+        registrarTentativaPrevia(
+          url,
+          "pagina_http",
+          false,
+          erroTecnico,
+          (erro && erro.motivo) || (erroTecnico === "tempo_esgotado" ? "fetch não respondeu no prazo" : "origem recusou a leitura"),
+          Date.now() - inicio,
+        );
         registrarDiagnostico("PREVIA_HTTP", { ok: false, motivo: "origem recusou a leitura" });
         return null;
       });
@@ -1274,9 +1362,17 @@
       bytesDaMiniatura: function (imagem) {
         var fonte = origemDaImagem(imagem);
         if (!/^https?:/i.test(fonte)) return null;
-        return buscarBytesDaImagemNoFundo(fonte).then(function (blob) {
-          if (blob) return blob;
-          return buscarBytesDaImagem(fonte);
+        // Worker e fetch da página correm juntos: uma estratégia bloqueada não
+        // soma espera à outra. O primeiro caminho com bytes vence.
+        return Promise.all([
+          buscarBytesDaImagemNoFundo(fonte).catch(function () {
+            return null;
+          }),
+          buscarBytesDaImagem(fonte).catch(function () {
+            return null;
+          }),
+        ]).then(function (resultados) {
+          return resultados[0] || resultados[1] || null;
         });
       },
       protegerAlemDaRegiao: function (unir, detalhe) {
@@ -1465,7 +1561,7 @@
   var PRAZO_ANEXO_NAO_DESENHADO = 6000;
   // Etiqueta do build de diagnóstico. Não altera comportamento: serve para
   // confirmar, no navegador, que o código em execução é o deste arquivo.
-  var DIAG_BUILD = "5.0.8-fix8";
+  var DIAG_BUILD = "5.0.9-fix9";
   var INTERVALO_NOVA_CAPTURA = 20000;
   // Leitura de bytes sem fim (FileReader travado, arquivo preso, aba suspensa).
   // O vigia de operações encerra em falha declarada, nunca em "lendo…".
@@ -1495,6 +1591,10 @@
     arquivosLidos: null,
     capturas: {},
     falhas: {},
+    // Falhas definitivas de captura visual por representação (chave técnica,
+    // nunca nome/URL). Explica por que uma pendência terminou não verificada.
+    falhasVisuais: {},
+    previaTentativas: {},
     // Arquivos removidos pelo usuário e cartões que não podem voltar como
     // anexo pela releitura do input ou por uma nova captura.
     arquivosRemovidos: {},
@@ -1937,7 +2037,7 @@
     } catch (erro) {
       marca = "";
     }
-    return /(?:^|[\s_-])(?:attachment-strip|attachment-tray|attachment-list|composer-attachments|prompt-attachment-strip|attachments|chip-strip|file-strip|upload-strip|preview-strip)(?:$|[\s_-])/i.test(
+    return /(?:^|[\s_-])(?:[a-z0-9]+[-_])*(?:attachments|anexos|strip|tray)(?:$|[\s_-])/i.test(
       marca,
     );
   }
@@ -1953,7 +2053,13 @@
     if (!elemento || elemento.nodeType !== 1) return null;
     var no = elemento;
     var melhor = null;
-    for (var passos = 0; passos < 6; passos++) {
+    var melhorResumo = null;
+    // Cartões de prévia podem ser maiores que um chip de texto; o limite aqui
+    // é só uma trava de segurança. Quem separa dois anexos é a estrutura:
+    // dois nomes, duas miniaturas, dois controles ou a faixa da ferramenta.
+    var larguraMaximaCartao = Math.max(LARGURA_MAXIMA_CHIP, 680);
+    var alturaMaximaCartao = Math.max(ALTURA_MAXIMA_CHIP, 460);
+    for (var passos = 0; passos < 7; passos++) {
       var pai = paiNoDom(no);
       if (!pai || pai.nodeType !== 1) break;
       if (regiao && (pai === regiao || !contemElemento(regiao, pai))) break;
@@ -1963,7 +2069,7 @@
       if (ehRegiaoDeComposicao(pai)) break;
       if (ehContenedorDeFaixa(pai)) break;
       var caixa = medidas(pai);
-      if (caixa.width > LARGURA_MAXIMA_CHIP || caixa.height > ALTURA_MAXIMA_CHIP) break;
+      if (caixa.width > larguraMaximaCartao || caixa.height > alturaMaximaCartao) break;
       var nomes = nomesDentro(pai);
       if (nomes.length > 1) break;
       var imagensDeAnexo = 0;
@@ -1983,7 +2089,26 @@
         controles = 0;
       }
       if (controles > 1) break;
+      // Envoltório de um único filho: se o cartão atual já tem nome e uma
+      // representação visual/controle, o pai costuma ser a faixa/portal. Não
+      // subir evita que um único anexo seja ancorado na faixa inteira.
+      var envoltorioUnico = false;
+      try {
+        envoltorioUnico = pai.children.length === 1 && pai.children[0] === no;
+      } catch (erro) {
+        envoltorioUnico = false;
+      }
+      if (
+        melhor &&
+        melhorResumo &&
+        envoltorioUnico &&
+        melhorResumo.nomes >= 1 &&
+        (melhorResumo.imagens >= 1 || melhorResumo.controles >= 1)
+      ) {
+        break;
+      }
       melhor = pai;
+      melhorResumo = { nomes: nomes.length, imagens: imagensDeAnexo, controles: controles };
       no = pai;
     }
     return melhor;
@@ -2007,8 +2132,17 @@
       }
       var grupo = null;
       for (var g = 0; g < grupos.length; g++) {
-        if (grupos[g].cartao === cartao) {
+        var cartaoDoGrupo = grupos[g].cartao;
+        if (
+          cartaoDoGrupo &&
+          (cartaoDoGrupo === cartao ||
+            contemElemento(cartaoDoGrupo, cartao) ||
+            contemElemento(cartao, cartaoDoGrupo))
+        ) {
           grupo = grupos[g];
+          // Mantém o cartão mais externo que ainda é de UM anexo (o mais
+          // abrangente contém miniatura, nome e estado do mesmo arquivo).
+          if (contemElemento(cartao, cartaoDoGrupo)) grupo.cartao = cartao;
           break;
         }
       }
@@ -2647,10 +2781,37 @@
     if (/arquivo grande/.test(texto)) return "arquivo_grande";
     if (/vazio|empty/.test(texto)) return "arquivo_vazio";
     if (/bytes|leitura|file read|cancel/.test(texto)) return "falha_leitura_bytes";
+    if (/cors|origem recusou|tipo cruzado|tainted|cross-origin/.test(texto)) return "captura_bloqueada_origem";
+    if (/sem permiss|indisponível|indisponivel|worker/.test(texto)) return "captura_sem_permissao";
     if (/ocr|tesseract|ler a imagem|imagem/.test(texto)) return "falha_ocr";
     if (/pdf/.test(texto)) return "falha_pdf";
     if (/offscreen|extração|extracao/.test(texto)) return "falha_extracao_local";
     return "erro_local";
+  }
+
+  /** Causa curta e técnica exibida no aviso, sem URL, nome ou conteúdo. */
+  function causaCurtaDaFalha(erroTecnico) {
+    var mapa = {
+      tempo_esgotado: "tempo esgotado",
+      arquivo_vazio: "arquivo vazio",
+      arquivo_grande: "arquivo acima do limite",
+      falha_leitura_bytes: "falha ao ler bytes",
+      falha_ocr: "falha no OCR local",
+      falha_pdf: "falha ao ler o PDF",
+      extensao_indisponivel: "extensão indisponível",
+      extensao_recarregada: "extensão recarregada",
+      captura_bloqueada_origem: "origem bloqueou a leitura (CORS)",
+      captura_sem_permissao: "extensão sem acesso à origem",
+      miniatura_nao_carregou: "miniatura não carregou",
+      miniatura_sem_dimensoes: "miniatura sem dimensões",
+      canvas_contaminado: "miniatura protegida (CORS)",
+      canvas_indisponivel: "canvas indisponível",
+      http_status: "origem recusou a prévia",
+      nao_imagem: "resposta não é imagem",
+      bytes_indisponiveis: "sem fonte de bytes",
+      sem_bytes_previa: "sem bytes acessíveis da prévia",
+    };
+    return mapa[erroTecnico] || "falha local identificada";
   }
 
   function eventoDeAnexo(registro, evento, dados) {
@@ -2683,8 +2844,18 @@
       bytesEsperados: extra.bytesEsperados,
       caracteres: extra.caracteres,
       motivo: extra.motivo || "",
+      motivoTecnico: extra.motivoTecnico || "",
       ms: extra.ms || 0,
       deteccoes: extra.deteccoes,
+      nomeDisponivel: extra.nomeDisponivel,
+      nomeOrigem: extra.nomeOrigem,
+      disponivel: extra.disponivel,
+      origemNome: extra.origemNome,
+      nomePreservado: extra.nomePreservado,
+      estadoUpload: extra.estadoUpload,
+      fonteBytes: extra.fonteBytes,
+      estrategia: extra.estrategia,
+      fontesTentadas: extra.fontesTentadas,
     });
   }
 
@@ -2693,6 +2864,9 @@
     var antes = estadoDoRegistro(registro);
     registro.status = status;
     var extra = dados || {};
+    if (extra.erroTecnico) registro.erroTecnico = extra.erroTecnico;
+    if (extra.etapa) registro.etapaFalha = extra.etapa;
+    if (extra.motivoTecnico) registro.motivoTecnico = extra.motivoTecnico;
     eventoDeAnexo(registro, evento, {
       de: antes,
       para: estadoDoRegistro(registro),
@@ -2801,6 +2975,13 @@
       para: estadoDoRegistro(registro),
       motivo: "File original assumiu a prévia da miniatura",
       tipo: tipo,
+    });
+    eventoDeAnexo(registro, "NOME_ORIGINAL", {
+      de: estadoDoRegistro(registro),
+      para: estadoDoRegistro(registro),
+      motivo: "nome original assumiu a prévia da miniatura",
+      disponivel: Boolean(arquivo.name),
+      origemNome: arquivo.name ? "arquivo_original" : "indisponivel",
     });
     analisar();
     lerBytes(registro);
@@ -2929,10 +3110,15 @@
     // normalizado, sem o prefixo "Enviando"). O cartão vira a âncora estável
     // do registro; o nome deixa de ser a única identidade.
     var obsAncora = origem.ancora ? null : observacaoLivreParaArquivo(tipo, arquivo.name || "");
+    var nomeDoArquivo = arquivo.name || "";
+    var nomeDoRotulo = origem.rotulo ? limparPrefixoDeEnvio(origem.rotulo) : "";
+    var nomeInicial = nomeDoArquivo || nomeDoRotulo;
     var registro = {
       id: criarId(),
-      nome: arquivo.name || (origem.rotulo ? limparPrefixoDeEnvio(origem.rotulo) : tipo === "imagem" ? "imagem-anexada.png" : "documento.pdf"),
-      nomeGenerico: veioDePrevia ? !origem.rotulo : !arquivo.name,
+      // Sem nome original não se inventa nome de arquivo: o registro fica
+      // marcado como genérico e o aviso mostra "anexo sem nome".
+      nome: nomeInicial,
+      nomeGenerico: !nomeInicial,
       arquivoOriginal: arquivo,
       estadoUpload: "",
       impressaoArquivo: impressaoArquivo,
@@ -2981,6 +3167,33 @@
       motivo: motivoDaCaptura,
       cartao: origem.ancora ? identidadeDoElemento(origem.ancora) : "",
     });
+    eventoDeAnexo(registro, "REGISTRO_CRIADO", {
+      de: "ausente",
+      para: estadoDoRegistro(registro),
+      motivo: motivoDaCaptura,
+      bytesEsperados: Number(arquivo.size) || 0,
+      nomeDisponivel: Boolean(nomeInicial),
+      nomeOrigem: nomeDoArquivo
+        ? "arquivo_original"
+        : nomeDoRotulo
+          ? "rotulo_visual"
+          : "indisponivel",
+    });
+    eventoDeAnexo(registro, "NOME_ORIGINAL", {
+      de: estadoDoRegistro(registro),
+      para: estadoDoRegistro(registro),
+      motivo: nomeDoArquivo
+        ? "nome do File original capturado"
+        : nomeDoRotulo
+          ? "nome do cartão capturado"
+          : "nome indisponível",
+      disponivel: Boolean(nomeInicial),
+      origemNome: nomeDoArquivo
+        ? "arquivo_original"
+        : nomeDoRotulo
+          ? "rotulo_visual"
+          : "indisponivel",
+    });
     eventoDeAnexo(registro, "FILE_CAPTURED", {
       de: estadoDoRegistro(registro),
       para: estadoDoRegistro(registro),
@@ -3004,8 +3217,30 @@
     if (!registroAtivo(registro)) return;
     if (registro.estadoUpload === "falha") return;
     var arquivo = registro.fonte;
+    registro.origemBytes = arquivo
+      ? registro.via === "preview"
+        ? "prévia visual"
+        : registro.arquivoOriginal && arquivo === registro.arquivoOriginal
+          ? "arquivo original"
+          : "evento nativo"
+      : "indisponivel";
+    eventoDeAnexo(registro, "BYTES_SOURCE_SELECTED", {
+      de: estadoDoRegistro(registro),
+      para: estadoDoRegistro(registro),
+      etapa: "selecao_fonte",
+      motivo: arquivo ? "fonte de bytes identificada" : "sem fonte de bytes",
+      fonteBytes: registro.origemBytes,
+      bytesEsperados: arquivo ? Number(arquivo.size) || 0 : 0,
+    });
     if (!arquivo) {
       // Sem fonte não há o que ler: falha explícita, nunca "lendo…" eterno.
+      eventoDeAnexo(registro, "BYTES_FAILED", {
+        de: estadoDoRegistro(registro),
+        para: estadoDoRegistro(registro),
+        etapa: "leitura_bytes_inicio",
+        motivo: "arquivo sem fonte de bytes",
+        erroTecnico: "bytes_indisponiveis",
+      });
       mudarEstado(registro, "erro", "ANALYSIS_FAILED", "arquivo sem fonte de bytes", {
         etapa: "leitura_bytes_inicio",
         erroTecnico: "bytes_indisponiveis",
@@ -3015,6 +3250,14 @@
       return;
     }
     if (arquivo.size > LIMITE_ARQUIVO) {
+      eventoDeAnexo(registro, "BYTES_FAILED", {
+        de: estadoDoRegistro(registro),
+        para: estadoDoRegistro(registro),
+        etapa: "leitura_bytes_inicio",
+        motivo: "arquivo acima do limite",
+        erroTecnico: "arquivo_grande",
+        bytesEsperados: Number(arquivo.size) || 0,
+      });
       mudarEstado(registro, "erro", "ANALYSIS_FAILED", "arquivo grande", {
         etapa: "leitura_bytes_inicio",
         erroTecnico: "arquivo_grande",
@@ -3026,12 +3269,6 @@
     }
     registro.leituraInicioEm = Date.now();
     registro.leituraFimEm = 0;
-    registro.origemBytes =
-      registro.via === "preview"
-        ? "prévia visual"
-        : registro.arquivoOriginal && arquivo === registro.arquivoOriginal
-          ? "arquivo original"
-          : "evento nativo";
     var leitor = new FileReader();
     leitor.onerror = function () {
       if (!registroAtivo(registro)) return;
@@ -3135,7 +3372,17 @@
     if (registro.status !== "aguardando" && registro.status !== "lendo") return;
     if (!registro.bytesLidos) return;
     if (!registro.base64) {
-      mudarEstado(registro, "erro", "ANALYSIS_FAILED", "arquivo vazio");
+      eventoDeAnexo(registro, "BYTES_FAILED", {
+        de: estadoDoRegistro(registro),
+        para: estadoDoRegistro(registro),
+        etapa: "leitura_bytes_fim",
+        motivo: "arquivo vazio",
+        erroTecnico: "arquivo_vazio",
+      });
+      mudarEstado(registro, "erro", "ANALYSIS_FAILED", "arquivo vazio", {
+        etapa: "leitura_bytes_fim",
+        erroTecnico: "arquivo_vazio",
+      });
       registro.erro = "arquivo vazio";
       analisar();
       return;
@@ -3164,6 +3411,13 @@
     registro.base64 = null;
     registro.bytesLidos = false;
     registro.fonte = null;
+    eventoDeAnexo(registro, "OCR_REQUESTED", {
+      de: estadoDoRegistro(registro),
+      para: estadoDoRegistro(registro),
+      etapa: "ocr_solicitacao",
+      motivo: "solicitação ao processamento offscreen",
+      estrategia: "offscreen",
+    });
     mudarEstado(registro, "analisando", "ANALYSIS_STARTED", "extração local", {
       ms: 0,
       etapa: "ocr_inicio",
@@ -3521,17 +3775,25 @@
   }
 
   function aplicarPresenca(registro, observacao) {
+    var primeiraConfirmacao = !registro.vistoEm;
+    var ancoraAnterior = registro.ancora;
     registro.ancora = observacao.elemento;
     registro.ancoraImagem = observacao.origem || "";
     registro.representacaoNaFaixa = Boolean(observacao.adaptador);
     registro.chaveVisual = observacao.chave;
     registro.assinaturaVisual = observacao.assinatura;
-    if (observacao.rotulo) registro.rotuloVisual = observacao.rotulo;
+    if (observacao.rotulo && !registro.nomeGenerico) {
+      // O cartão pode exibir nome truncado; o nome do File original continua
+      // sendo a identidade do registro. Só o rótulo visual é atualizado.
+      registro.rotuloVisual = observacao.rotulo;
+    } else if (observacao.rotulo) {
+      registro.rotuloVisual = observacao.rotulo;
+    }
     // O nome real do cartão substitui o genérico do registro nascido da prévia
     // (Gemini desenha a miniatura antes de o nome ficar legível).
     if (registro.nomeGenerico && observacao.rotulo) {
-      registro.nome = observacao.rotulo;
-      registro.rotuloVisual = observacao.rotulo;
+      registro.nome = limparPrefixoDeEnvio(observacao.rotulo) || observacao.rotulo;
+      registro.rotuloVisual = registro.nome;
       registro.nomeGenerico = false;
     }
     registro.faltas = 0;
@@ -3541,6 +3803,16 @@
     registro.cartaoVisual = observacao.cartao || observacao.grupo || observacao.elemento;
     registro.provisorio = false;
     registro.presenca = "confirmada";
+    if (primeiraConfirmacao || ancoraAnterior !== registro.ancora) {
+      eventoDeAnexo(registro, "COMPOSER_CONFIRMED", {
+        de: estadoDoRegistro(registro),
+        para: estadoDoRegistro(registro),
+        motivo: "anexo confirmado no compositor",
+        cartao: identidadeDoElemento(registro.cartaoVisual),
+        nomePreservado: Boolean(registro.nome && !registro.nomeGenerico),
+        estadoUpload: observacao.estadoUpload || "",
+      });
+    }
     if (observacao.estadoUpload === "falha") {
       marcarFalhaDeUpload(registro);
       return;
@@ -3755,6 +4027,17 @@
     var anteriores = estado.pendentesVisuais || [];
     var agora = Date.now();
     var proximas = [];
+    var falhaDe = function (chave) {
+      var f = composicao.falhasVisuais ? composicao.falhasVisuais[chave] : null;
+      if (!f) return null;
+      return {
+        definitiva: Boolean(f.definitiva),
+        etapa: f.etapa || "",
+        motivo: f.motivo || "",
+        erroTecnico: f.erroTecnico || "",
+        fontesTentadas: f.fontesTentadas || "",
+      };
+    };
     for (var i = 0; i < observacoes.length; i++) {
       if (usadas[i]) continue;
       // O mesmo arquivo já tem registro: não é uma segunda pendência. Sem isso,
@@ -3768,11 +4051,16 @@
           break;
         }
       }
+      // Estado de interface (Enviando/Processando/anexado no chat) nunca é
+      // nome nem anexo independente. O nome exibido só usa o nome limpo real.
+      var limpo = limparPrefixoDeEnvio(observacoes[i].rotulo || "");
+      if (!limpo || TEXTO_SO_ESTADO.test(limpo)) limpo = "";
       proximas.push({
         chave: chave,
         tipo: observacoes[i].tipo,
-        rotulo: observacoes[i].rotulo,
+        rotulo: limpo,
         desde: desde,
+        falha: falhaDe(chave),
       });
     }
     // Cartão de anexo reconhecido sem miniatura/nome legível e sem registro:
@@ -3786,7 +4074,13 @@
           break;
         }
       }
-      proximas.push({ chave: chaveCartao, tipo: "arquivo", rotulo: "", desde: desdeCartao });
+      proximas.push({
+        chave: chaveCartao,
+        tipo: "arquivo",
+        rotulo: "",
+        desde: desdeCartao,
+        falha: falhaDe(chaveCartao),
+      });
     });
 
     var mudou = proximas.length !== anteriores.length;
@@ -3822,10 +4116,14 @@
     } else if (agora - estado.anexosPendentesDesde >= PRAZO_CAPTURA_VISUAL) {
       if (!estado.anexoNaoVerificado) {
         estado.anexoNaoVerificado = true;
+        var semFalha = proximas.filter(function (pendente) {
+          return !(pendente.falha && pendente.falha.definitiva);
+        });
         registrarDiagnostico("anexo-nao-verificado", {
           prazo: PRAZO_CAPTURA_VISUAL,
           etapa: "bytes da prévia (worker, URL da página e canvas)",
           motivo: "captura visual sem bytes confiáveis dentro do prazo",
+          pendentes: semFalha.length,
         });
       }
     }
@@ -3836,6 +4134,10 @@
     if (!origem) return false;
     var item = composicao.falhas[origem];
     if (!item) return false;
+    // Falha definitiva (worker sem permissão + CORS + canvas bloqueado) não é
+    // repetida para a mesma origem sem condição nova. O usuário vê a causa; a
+    // captura só volta a tentar se a representação/origem mudar.
+    if (item.definitiva) return true;
     // As primeiras tentativas acontecem antes de a prévia (ou de a página
     // permitir a leitura da URL) estar pronta. Só depois de três falhas a
     // captura fica bloqueada; antes disso a próxima leitura tenta de novo.
@@ -3845,15 +4147,209 @@
     return false;
   }
 
-  function registrarFalhaDePreview(origem) {
+  function registrarFalhaDePreview(origem, dados) {
     if (!origem) return;
     var anterior = composicao.falhas[origem];
+    var extra = dados || {};
     composicao.falhas[origem] = {
       em: Date.now(),
       tentativas: (anterior && anterior.tentativas ? anterior.tentativas : 0) + 1,
+      definitiva: Boolean(extra.definitiva || (anterior && anterior.definitiva)),
     };
     var chaves = Object.keys(composicao.falhas);
     if (chaves.length > 24) delete composicao.falhas[chaves[0]];
+  }
+
+  /** Registra a falha definitiva de uma representação e explica o motivo. */
+  function registrarFalhaVisual(observacao, dados) {
+    var extra = dados || {};
+    var chave = observacao.chave || chaveDaObservacao(observacao);
+    if (!composicao.falhasVisuais) composicao.falhasVisuais = {};
+    var registroFalha = {
+      em: Date.now(),
+      definitiva: Boolean(extra.definitiva),
+      etapa: extra.etapa || "",
+      motivo: extra.motivo || "",
+      erroTecnico: extra.erroTecnico || "erro_local",
+      fontesTentadas: extra.fontesTentadas || "",
+    };
+    composicao.falhasVisuais[chave] = registroFalha;
+    var chaves = Object.keys(composicao.falhasVisuais);
+    if (chaves.length > 24) delete composicao.falhasVisuais[chaves[0]];
+    // Atualiza a pendência viva na hora: a falha definitiva não pode ficar
+    // exibida como "lendo…" até uma nova varredura do DOM.
+    (estado.pendentesVisuais || []).forEach(function (pendente) {
+      if (pendente.chave !== chave) return;
+      pendente.falha = {
+        definitiva: registroFalha.definitiva,
+        etapa: registroFalha.etapa,
+        motivo: registroFalha.motivo,
+        erroTecnico: registroFalha.erroTecnico,
+        fontesTentadas: registroFalha.fontesTentadas,
+      };
+    });
+    registrarDiagnostico("ANEXO_NAO_VERIFICADO", {
+      anexo: "pend-" + impressao(chave).slice(0, 12),
+      tipo: observacao.tipo || "imagem",
+      cartao: identidadeDoElemento(observacao.imagem || observacao.elemento),
+      etapa: extra.etapa || "",
+      motivo: extra.motivo || "",
+      motivoTecnico: extra.motivo || "",
+      erroTecnico: extra.erroTecnico || "erro_local",
+      fontesTentadas: extra.fontesTentadas || "",
+      definitiva: Boolean(extra.definitiva),
+    });
+    try {
+      estado.forcarBanner = true;
+      analisar();
+    } catch (erro) {
+      /* a próxima sincronização tenta de novo */
+    }
+  }
+
+  /**
+   * Captura da prévia pelo canvas com motivo técnico. Devolve
+   * `{ blob }` em sucesso, `{ pendente: true, ... }` se a miniatura ainda
+   * carrega, ou `{ blob: null, erroTecnico, motivo }` na falha.
+   */
+  function blobDaImagemDetalhado(imagem) {
+    return new Promise(function (resolver) {
+      var inicio = Date.now();
+      var alvo = imagem;
+      var ehImagemHtml = Boolean(imagem) && String(imagem.tagName || "").toUpperCase() === "IMG";
+      var resolvido = false;
+      function concluir(valor) {
+        if (resolvido) return;
+        resolvido = true;
+        resolver(valor);
+      }
+      function converter() {
+        try {
+          var largura = alvo.naturalWidth || alvo.width;
+          var altura = alvo.naturalHeight || alvo.height;
+          if (!largura || !altura) {
+            concluir({
+              blob: null,
+              erroTecnico: "miniatura_sem_dimensoes",
+              motivo: "miniatura sem dimensões utilizáveis",
+              ms: Date.now() - inicio,
+            });
+            return;
+          }
+          var canvas = document.createElement("canvas");
+          canvas.width = largura;
+          canvas.height = altura;
+          var contexto = canvas.getContext("2d");
+          if (!contexto) {
+            concluir({
+              blob: null,
+              erroTecnico: "canvas_indisponivel",
+              motivo: "contexto 2D indisponível",
+              ms: Date.now() - inicio,
+            });
+            return;
+          }
+          contexto.drawImage(alvo, 0, 0);
+          canvas.toBlob(function (blob) {
+            if (blob && blob.size) {
+              concluir({ blob: blob, erroTecnico: "", motivo: "", ms: Date.now() - inicio });
+            } else {
+              concluir({
+                blob: null,
+                erroTecnico: "canvas_contaminado",
+                motivo: "canvas da miniatura bloqueado (CORS)",
+                ms: Date.now() - inicio,
+              });
+            }
+          }, "image/png");
+        } catch (erro) {
+          concluir({
+            blob: null,
+            erroTecnico: "canvas_contaminado",
+            motivo: "canvas da miniatura bloqueado (CORS)",
+            ms: Date.now() - inicio,
+          });
+        }
+      }
+
+      if (!ehImagemHtml) {
+        var fonte = origemDaImagem(imagem);
+        if (!/^(blob:|data:)/i.test(fonte)) {
+          concluir({
+            blob: null,
+            erroTecnico: /^https?:/i.test(fonte) ? "captura_bloqueada_origem" : "bytes_indisponiveis",
+            motivo: /^https?:/i.test(fonte)
+              ? "prévia https não pode ser lida pelo canvas"
+              : "prévia sem fonte de bytes",
+            ms: Date.now() - inicio,
+          });
+          return;
+        }
+        try {
+          alvo = new Image();
+          alvo.addEventListener("load", converter, { once: true });
+          alvo.addEventListener(
+            "error",
+            function () {
+              concluir({
+                blob: null,
+                erroTecnico: "miniatura_nao_carregou",
+                motivo: "imagem da prévia não carregou",
+                ms: Date.now() - inicio,
+              });
+            },
+            { once: true },
+          );
+          alvo.src = fonte;
+        } catch (erro) {
+          concluir({
+            blob: null,
+            erroTecnico: "miniatura_nao_carregou",
+            motivo: "imagem da prévia não carregou",
+            ms: Date.now() - inicio,
+          });
+        }
+        return;
+      }
+
+      if (alvo.complete && alvo.naturalWidth) {
+        converter();
+        return;
+      }
+      alvo.addEventListener("load", converter, { once: true });
+      alvo.addEventListener(
+        "error",
+        function () {
+          concluir({
+            blob: null,
+            erroTecnico: "miniatura_nao_carregou",
+            motivo: "imagem da prévia não carregou",
+            ms: Date.now() - inicio,
+          });
+        },
+        { once: true },
+      );
+      setTimeout(function () {
+        if (resolvido) return;
+        if (alvo.complete && alvo.naturalWidth) converter();
+        else if (!alvo.complete) {
+          concluir({
+            blob: null,
+            pendente: true,
+            erroTecnico: "miniatura_nao_carregou",
+            motivo: "miniatura ainda carregando",
+            ms: Date.now() - inicio,
+          });
+        } else {
+          concluir({
+            blob: null,
+            erroTecnico: alvo.naturalWidth ? "canvas_contaminado" : "miniatura_sem_dimensoes",
+            motivo: alvo.naturalWidth ? "canvas da miniatura bloqueado (CORS)" : "miniatura sem dimensões utilizáveis",
+            ms: Date.now() - inicio,
+          });
+        }
+      }, PRAZO_PREVIA_MS);
+    });
   }
 
   /** Agenda uma nova leitura quando a miniatura termina de carregar. */
@@ -3946,6 +4442,8 @@
     if (composicao.capturas[chave]) return false;
     if (falhaDePreviewRecente(origem)) return false;
     composicao.capturas[chave] = true;
+    if (!composicao.previaTentativas) composicao.previaTentativas = {};
+    delete composicao.previaTentativas[origem];
     registrarDiagnostico("CAPTURE_VISUAL", {
       cartao: identidadeDoElemento(observacao.imagem),
       chaveVisual: chave,
@@ -3954,10 +4452,23 @@
       rotuloPresente: Boolean(observacao.rotulo),
     });
 
-    var promessaBlob = blobDaImagem(observacao.imagem);
-    // Caminho de bytes da integração (Gemini: prévia em https). Se ele não
-    // conseguir os bytes, o canvas genérico ainda tenta — e a falha de ambos
-    // vira estado explícito "não verificado", nunca silêncio.
+    // Canvas e caminho de bytes da integração correm em paralelo: uma
+    // estratégia bloqueada não soma espera à outra. Cada tentativa registra
+    // seu próprio motivo técnico, sem URL nem nome de arquivo.
+    var detalhado = null;
+    var promessaCanvas = blobDaImagemDetalhado(observacao.imagem).then(function (resultado) {
+      detalhado = resultado || null;
+      registrarTentativaPrevia(
+        origem,
+        "canvas",
+        Boolean(resultado && resultado.blob),
+        resultado && resultado.erroTecnico,
+        resultado && resultado.motivo,
+        resultado && resultado.ms,
+      );
+      return resultado && resultado.blob ? resultado.blob : null;
+    });
+    var promessaBlob = promessaCanvas;
     var adaptador = adaptadorAtual();
     if (adaptador && typeof adaptador.bytesDaMiniatura === "function") {
       var direto = null;
@@ -3972,17 +4483,20 @@
           tipo: observacao.tipo,
           motivo: "caminho de bytes da integração",
         });
-        promessaBlob = Promise.resolve(direto).then(function (blob) {
-          if (blob) return blob;
-          return blobDaImagem(observacao.imagem);
+        var promessaAdaptador = Promise.resolve(direto)
+          .catch(function () {
+            return null;
+          });
+        promessaBlob = Promise.all([promessaAdaptador, promessaCanvas]).then(function (resultados) {
+          return resultados[0] || resultados[1] || null;
         });
       }
     }
 
     promessaBlob.then(function (blob) {
       delete composicao.capturas[chave];
-      // Ainda carregando: a próxima leitura tenta de novo.
-      if (blob && blob.pendente) {
+      // Ainda carregando: a próxima leitura tenta de novo pelo evento load.
+      if (!blob && ((blob && blob.pendente) || (detalhado && detalhado.pendente))) {
         registrarDiagnostico("CAPTURE_VISUAL_DEFERRED", {
           cartao: identidadeDoElemento(observacao.imagem),
           tipo: observacao.tipo,
@@ -3996,13 +4510,9 @@
       if (cartaoFoiRemovido(observacao)) return;
       // Já existe registro activo para este mesmo cartão: nada a duplicar.
       if (observacaoJaRepresentada(observacao)) return;
-      // A miniatura pode ser substituída enquanto os bytes são buscados
-      // (rascunho → imagem definitiva). Os bytes pertencem ao mesmo anexo;
-      // o registro nasce e se liga ao cartão atual na próxima leitura.
       if (!blob || !blob.size || blob.size > LIMITE_ARQUIVO) {
         // A prévia pode estar sendo carregada quando a captura começa. A falha
-        // é do instante, não do arquivo: espera o `load` e tenta de novo, em
-        // vez de bloquear a captura por 20 s e deixar a imagem sem análise.
+        // é do instante, não do arquivo: espera o `load` e tenta de novo.
         if (observacao.imagem && observacao.imagem.complete === false) {
           registrarDiagnostico("CAPTURE_VISUAL_FAILED", {
             cartao: identidadeDoElemento(observacao.imagem),
@@ -4013,19 +4523,67 @@
           observarCargaDaMiniatura(observacao.imagem);
           return;
         }
+        var tentativas = (composicao.previaTentativas && composicao.previaTentativas[origem]) || [];
+        var resumoFontes = tentativas
+          .map(function (tentativa) {
+            return tentativa.estrategia + "=" + (tentativa.ok ? "ok" : tentativa.erroTecnico || "erro");
+          })
+          .join(";");
+        var codigos = tentativas
+          .filter(function (tentativa) {
+            return !tentativa.ok;
+          })
+          .map(function (tentativa) {
+            return tentativa.erroTecnico || "erro_local";
+          });
+        var prioridade = [
+          "captura_sem_permissao",
+          "captura_bloqueada_origem",
+          "canvas_contaminado",
+          "tempo_esgotado",
+          "http_status",
+          "miniatura_sem_dimensoes",
+          "miniatura_nao_carregou",
+        ];
+        var erroTecnico = "sem_bytes_previa";
+        for (var pr = 0; pr < prioridade.length; pr++) {
+          if (codigos.indexOf(prioridade[pr]) >= 0) {
+            erroTecnico = prioridade[pr];
+            break;
+          }
+        }
+        if (erroTecnico === "sem_bytes_previa" && codigos.length) erroTecnico = codigos[0];
+        var motivoTecnico =
+          "nenhuma estratégia obteve bytes da prévia" +
+          (resumoFontes ? ": " + resumoFontes : "");
         registrarDiagnostico("CAPTURE_VISUAL_FAILED", {
           cartao: identidadeDoElemento(observacao.imagem),
           tipo: observacao.tipo,
           etapa: "bytes da prévia (worker, URL da página e canvas)",
-          motivo: blob && blob.pendente ? "imagem ainda carregando" : "sem bytes utilizáveis",
+          motivo: motivoTecnico,
+          motivoTecnico: motivoTecnico,
+          erroTecnico: erroTecnico,
+          fontesTentadas: resumoFontes,
           esquema: /^https?:/i.test(origem) ? "http" : origem.indexOf("blob:") === 0 ? "blob" : origem.indexOf("data:") === 0 ? "data" : "outro",
         });
-        registrarFalhaDePreview(origem);
+        registrarFalhaVisual(observacao, {
+          definitiva: true,
+          etapa: "bytes da prévia (worker, URL da página e canvas)",
+          motivo: motivoTecnico,
+          erroTecnico: erroTecnico,
+          fontesTentadas: resumoFontes,
+        });
+        registrarFalhaDePreview(origem, { definitiva: true });
+        agendarSincronizacaoDeAnexos(true);
         return;
       }
       if (estado.encerrado || !contextoAtivo()) return;
       try {
-        var arquivo = new File([blob], observacao.rotulo || "imagem-anexada.png", {
+        if (composicao.falhas) delete composicao.falhas[origem];
+        if (composicao.falhasVisuais) delete composicao.falhasVisuais[observacao.chave || chaveDaObservacao(observacao)];
+        if (composicao.previaTentativas) delete composicao.previaTentativas[origem];
+        var nomeDaPrevia = observacao.rotulo ? limparPrefixoDeEnvio(observacao.rotulo) : "";
+        var arquivo = new File([blob], nomeDaPrevia, {
           type: blob.type || "image/png",
           lastModified: Date.now(),
         });
@@ -4403,29 +4961,43 @@
       });
     }
 
-    // PASSO 4b — miniatura sem nome de uma imagem cujo File já está
-    // registrado (prévia pintada antes de o nome ficar legível). O registro
-    // original preserva nome, identidade e resultado; a prévia apenas o
-    // representa. A captura da miniatura só cria anexo para arquivo sem File.
-    var originaisSemRepresentacao = estado.anexos.filter(function (registro) {
-      return (
-        !casados[registro.id] &&
-        !registro.provisorio &&
-        registro.tipo === "imagem" &&
-        !registro.origemPreview &&
-        !registro.vistoEm
-      );
+    // PASSO 4b — representação sem nome/estado de um registro que já existe.
+    // A ferramenta troca a miniatura por um ícone, trunca o nome ou mantém um
+    // texto de estado ao lado; a representação some da leitura por nome, mas o
+    // arquivo continua anexado. O registro ORIGINAL (nome, bytes, resultado)
+    // assume a representação nova; nunca nasce "anexo sem nome" nem uma
+    // segunda pendência. Vale mesmo depois de o registro já ter sido visto:
+    // antes, `!vistoEm` fazia o cartão final sem nome derrubar o registro.
+    function rotuloUtilizavelDaObservacao(observacao) {
+      var bruto = observacao && observacao.rotulo ? String(observacao.rotulo) : "";
+      if (!bruto) return "";
+      var limpo = limparPrefixoDeEnvio(bruto);
+      if (!limpo || TEXTO_SO_ESTADO.test(limpo)) return "";
+      if (!NOME_DE_ARQUIVO.test(limpo)) return "";
+      return limpo;
+    }
+    var registrosSemRepresentacao = estado.anexos.filter(function (registro) {
+      return !casados[registro.id] && !registro.provisorio;
     });
-    if (originaisSemRepresentacao.length) {
-      var miniaturasLivres = [];
+    if (registrosSemRepresentacao.length) {
+      var livresSemNome = [];
       for (var ml = 0; ml < observacoes.length; ml++) {
         if (usadas[ml]) continue;
-        if (observacoes[ml].tipo !== "imagem" || !observacoes[ml].imagem) continue;
-        miniaturasLivres.push(ml);
+        if (rotuloUtilizavelDaObservacao(observacoes[ml])) continue;
+        livresSemNome.push(ml);
       }
-      originaisSemRepresentacao.forEach(function (registro) {
-        if (!miniaturasLivres.length) return;
-        var indice = miniaturasLivres.shift();
+      registrosSemRepresentacao.forEach(function (registro) {
+        var indice = -1;
+        for (var ml2 = 0; ml2 < livresSemNome.length; ml2++) {
+          var candidato = livresSemNome[ml2];
+          if (usadas[candidato]) continue;
+          var obs = observacoes[candidato];
+          if (obs.tipo === registro.tipo || obs.tipo === "arquivo") {
+            indice = candidato;
+            break;
+          }
+        }
+        if (indice < 0) return;
         usadas[indice] = true;
         casados[registro.id] = true;
         aplicarPresenca(registro, observacoes[indice]);
@@ -4433,7 +5005,9 @@
           anexo: registro.id,
           tipo: registro.tipo,
           cartao: identidadeDoElemento(registro.ancora),
-          motivo: "prévia visual do arquivo original",
+          motivo: observacoes[indice].imagem
+            ? "prévia visual sem nome do arquivo original"
+            : "representação de estado do arquivo original",
         });
       });
     }
@@ -5327,6 +5901,10 @@
       renderizarBanner();
     }
 
+    // Novos inputs de arquivo (inclusive em Shadow DOM) podem nascer depois do
+    // carregamento; a varredura leve roda junto com o localizador.
+    ligarCapturaDeArquivos();
+
     var escolhido = escolherCampo(consultarCampos(estado.site.campos));
 
     if (!escolhido) {
@@ -5467,13 +6045,20 @@
   function caminhoNaRegiaoDoCampo(evento) {
     if (ehCampo(evento ? evento.target : null)) return true;
     if (!estado.campo) return false;
-    var pai = estado.campo.parentElement;
+    // Aceita qualquer alvo dentro da região de composição que contém o campo
+    // (não só o editor ou o pai imediato). Gemini cola/solta sobre o bloco
+    // `.text-input-field`, que é avô do editor; o arquivo era ignorado e só a
+    // miniatura sobrava como "anexo sem nome".
+    var detalhe = regiaoDoCompositorDetalhada();
+    var regiao = detalhe && detalhe.regiao ? detalhe.regiao : null;
+    var alvo = evento ? evento.target : null;
+    if (regiao && alvo && alvo.nodeType === 1 && contemElemento(regiao, alvo)) return true;
     var caminho =
       evento && typeof evento.composedPath === "function"
         ? evento.composedPath()
-        : [evento ? evento.target : null];
+        : [alvo];
     for (var i = 0; i < caminho.length; i++) {
-      if (caminho[i] === estado.campo || (pai && caminho[i] === pai)) return true;
+      if (caminho[i] === estado.campo || (regiao && caminho[i] === regiao)) return true;
     }
     return false;
   }
@@ -5681,12 +6266,18 @@
       }
     });
     // Anexo desenhado no compositor sem bytes capturados: pendência enquanto
-    // se espera a leitura; depois do prazo, não verificado — um por arquivo,
-    // nunca um só para vários chips.
+    // se espera a leitura; falha definitiva (com causa) ou prazo esgotado vira
+    // não verificado — um por arquivo, com o motivo técnico no diagnóstico.
+    var pendentesVisuais = estado.pendentesVisuais || [];
+    var pendentesComFalha = pendentesVisuais.filter(function (pendente) {
+      return Boolean(pendente.falha && pendente.falha.definitiva);
+    }).length;
+    var pendentesSemFalha = pendentesVisuais.length - pendentesComFalha;
+    naoVerificados += pendentesComFalha;
     if (estado.anexoNaoVerificado) {
-      naoVerificados += Math.max(1, (estado.pendentesVisuais || []).length);
+      naoVerificados += pendentesSemFalha;
     } else {
-      pendentes += (estado.pendentesVisuais || []).length;
+      pendentes += pendentesSemFalha;
     }
     estado.analise.naoVerificados = naoVerificados;
     estado.analise.pendentes = pendentes;
@@ -6232,7 +6823,8 @@
         var tipo = document.createElement("b");
         tipo.textContent = ROTULOS_ANEXO[anexo.tipo] || "Anexo";
         var nome = document.createElement("span");
-        nome.textContent = anexo.nome.length > 22 ? anexo.nome.slice(0, 20) + "…" : anexo.nome;
+        var nomeExibido = anexo.nome || "anexo sem nome";
+        nome.textContent = nomeExibido.length > 22 ? nomeExibido.slice(0, 20) + "…" : nomeExibido;
         nome.style.maxWidth = "7rem";
         nome.style.overflow = "hidden";
         nome.style.textOverflow = "ellipsis";
@@ -6250,8 +6842,9 @@
       // Anexo desenhado no compositor sem bytes capturados: aparece na lista
       // como pendência real (ou não verificado), nunca como "nada sensível".
       (estado.pendentesVisuais || []).slice(0, 3).forEach(function (pendente) {
+        var falhou = Boolean(pendente.falha && pendente.falha.definitiva);
         var retido = document.createElement("li");
-        retido.className = "anexo" + (estado.anexoNaoVerificado ? " erro" : "");
+        retido.className = "anexo" + (estado.anexoNaoVerificado || falhou ? " erro" : "");
         var tipoRetido = document.createElement("b");
         tipoRetido.textContent = ROTULOS_ANEXO[pendente.tipo] || "Anexo";
         var nomeRetido = document.createElement("span");
@@ -6259,7 +6852,12 @@
         nomeRetido.textContent = etiqueta.length > 22 ? etiqueta.slice(0, 20) + "…" : etiqueta;
         var estadoRetido = document.createElement("span");
         estadoRetido.className = "estado";
-        estadoRetido.textContent = estado.anexoNaoVerificado ? "não verificado" : "lendo…";
+        if (falhou) {
+          var causa = causaCurtaDaFalha(pendente.falha.erroTecnico);
+          estadoRetido.textContent = causa ? "não verificado — " + causa : "não verificado";
+        } else {
+          estadoRetido.textContent = estado.anexoNaoVerificado ? "não verificado" : "lendo…";
+        }
         retido.appendChild(tipoRetido);
         retido.appendChild(nomeRetido);
         retido.appendChild(estadoRetido);
@@ -6600,7 +7198,7 @@
         var item = document.createElement("li");
         item.appendChild(
           document.createTextNode(
-            (ROTULOS_ANEXO[anexo.tipo] || "Anexo") + " · " + anexo.nome,
+            (ROTULOS_ANEXO[anexo.tipo] || "Anexo") + " · " + (anexo.nome || "anexo sem nome"),
           ),
         );
         var meta = document.createElement("span");
@@ -7005,7 +7603,10 @@
     window.addEventListener("drop", aoSoltar, true);
 
     // Anexos escolhidos pelo clipe de papel também passam pela análise local.
+    // `input` cobre ferramentas que só disparam esse evento ao escolher o
+    // arquivo; o WeakSet de arquivos lidos impede análise dupla no `change`.
     window.addEventListener("change", aoEscolherArquivo, true);
+    window.addEventListener("input", aoEscolherArquivo, true);
     ligarCapturaDeArquivos();
   }
 
@@ -7036,6 +7637,7 @@
         if (estado.raizesDeCaptura.indexOf(raiz) >= 0) return;
         try {
           raiz.addEventListener("change", aoEscolherArquivo, true);
+          raiz.addEventListener("input", aoEscolherArquivo, true);
           // `click` também não atravessa a fronteira do Shadow DOM em todas as
           // situações: o controle de remover do Copilot é registrado na raiz.
           raiz.addEventListener("click", tratarCliqueDeRemocao, true);
@@ -7060,6 +7662,7 @@
       }
       try {
         entrada.addEventListener("change", aoEscolherArquivo, true);
+        entrada.addEventListener("input", aoEscolherArquivo, true);
       } catch (erro) {
         /* input removido durante a varredura */
       }
@@ -7298,23 +7901,44 @@
         // anexo registrado). Permite copiar só o ciclo pedido, sem misturar
         // outros arquivos da mesma sessão.
         var focoId = "";
+        var focoCartao = "";
         for (var fi = eventos.length - 1; fi >= 0; fi--) {
-          if (eventos[fi].anexo && eventos[fi].tipo === "imagem") {
+          if (
+            eventos[fi].anexo &&
+            eventos[fi].tipo === "imagem" &&
+            String(eventos[fi].anexo).indexOf("pend-") !== 0
+          ) {
             focoId = eventos[fi].anexo;
             break;
           }
         }
         if (!focoId) {
           for (var fj = eventos.length - 1; fj >= 0; fj--) {
-            if (eventos[fj].anexo) {
+            if (
+              eventos[fj].anexo &&
+              String(eventos[fj].anexo).indexOf("pend-") !== 0
+            ) {
               focoId = eventos[fj].anexo;
+              break;
+            }
+          }
+        }
+        // Sem registro lógico (falha antes da criação), o foco precisa seguir
+        // o cartão da última imagem: é o que mostra a primeira etapa que falhou.
+        if (!focoId) {
+          for (var fc = eventos.length - 1; fc >= 0; fc--) {
+            if (eventos[fc].tipo === "imagem" && eventos[fc].cartao) {
+              focoCartao = eventos[fc].cartao;
+              focoId = "pend-" + impressao(focoCartao).slice(0, 12);
               break;
             }
           }
         }
         var eventosDoFoco = focoId
           ? eventos.filter(function (item) {
-              return item.anexo === focoId;
+              if (item.anexo === focoId) return true;
+              if (focoCartao && item.cartao === focoCartao) return true;
+              return false;
             })
           : [];
         responder({
@@ -7327,6 +7951,21 @@
             confiavel: composicao.regiaoConfiavel,
             pendentes: (estado.pendentesVisuais || []).length,
             naoVerificado: Boolean(estado.anexoNaoVerificado),
+            pendentesDetalhe: (estado.pendentesVisuais || []).map(function (pendente) {
+              return {
+                chave: pendente.chave,
+                tipo: pendente.tipo,
+                estado: pendente.falha && pendente.falha.definitiva
+                  ? "nao-verificado"
+                  : estado.anexoNaoVerificado
+                    ? "nao-verificado"
+                    : "aguardando",
+                etapa: pendente.falha ? pendente.falha.etapa : "",
+                motivoTecnico: pendente.falha ? pendente.falha.motivo : "",
+                erroTecnico: pendente.falha ? pendente.falha.erroTecnico : "",
+                fontesTentadas: pendente.falha ? pendente.falha.fontesTentadas : "",
+              };
+            }),
             registros: estado.anexos.map(function (registro) {
               return {
                 id: registro.id,
@@ -7336,12 +7975,16 @@
                 estadoUpload: registro.estadoUpload || "",
                 origemBytes: registro.origemBytes || "",
                 arquivoOriginal: Boolean(registro.arquivoOriginal),
-                erroTecnico: registro.erro ? sanitizarErroTecnico(registro.erro) : "",
+                nomeDisponivel: Boolean(registro.nome && !registro.nomeGenerico),
+                erroTecnico:
+                  registro.erroTecnico || (registro.erro ? sanitizarErroTecnico(registro.erro) : ""),
+                etapaFalha: registro.etapaFalha || "",
+                motivoTecnico: registro.motivoTecnico || "",
               };
             }),
             censo: censoDoCompositor(leitura.regiao),
           },
-          foco: { anexo: focoId, eventos: eventosDoFoco },
+          foco: { anexo: focoId, cartao: focoCartao, eventos: eventosDoFoco },
           eventos: eventos,
         });
       }

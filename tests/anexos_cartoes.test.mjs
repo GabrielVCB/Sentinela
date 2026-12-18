@@ -376,6 +376,7 @@ test("15 · o arquivo capturado chega ao processamento local com os bytes origin
     .map((item) => item.evento)
     .filter((evento) => evento.startsWith("BYTES") || evento.startsWith("ANALYSIS"));
   assert.deepEqual(ordem, [
+    "BYTES_SOURCE_SELECTED",
     "BYTES_READING",
     "BYTES_READY",
     "ANALYSIS_STARTED",

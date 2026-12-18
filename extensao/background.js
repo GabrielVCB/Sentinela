@@ -640,8 +640,29 @@ const LIMITE_PREVIA = 8 * 1024 * 1024;
 
 async function baixarPreviaImagem(url) {
   if (!/^https?:\/\//i.test(String(url || ""))) return { ok: false, motivo: "url inválida" };
+  let controlador = null;
+  let limite = null;
   try {
-    const resposta = await fetch(url, { credentials: "omit", cache: "force-cache" });
+    if (typeof AbortController === "function") {
+      controlador = new AbortController();
+      limite = setTimeout(() => {
+        try {
+          controlador.abort();
+        } catch (erro) {
+          /* já encerrado */
+        }
+      }, 2500);
+    }
+  } catch (erro) {
+    controlador = null;
+  }
+  try {
+    const resposta = await fetch(url, {
+      credentials: "omit",
+      cache: "force-cache",
+      signal: controlador ? controlador.signal : undefined,
+    });
+    if (limite) clearTimeout(limite);
     if (!resposta || !resposta.ok) return { ok: false, motivo: "origem recusou" };
     const mime = String((resposta.headers && resposta.headers.get("content-type")) || "image/png").split(";")[0].trim();
     if (mime && !/^image\//i.test(mime)) return { ok: false, motivo: "não é imagem" };
@@ -659,7 +680,14 @@ async function baixarPreviaImagem(url) {
       dados: "data:" + (mime || "image/png") + ";base64," + btoa(binario),
     };
   } catch (erro) {
-    return { ok: false, motivo: "falha ao buscar a prévia" };
+    if (limite) clearTimeout(limite);
+    return {
+      ok: false,
+      motivo:
+        String((erro && erro.name) || "").toLowerCase() === "aborterror"
+          ? "tempo esgotado"
+          : "falha ao buscar a prévia",
+    };
   }
 }
 
