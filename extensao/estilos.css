@@ -1177,50 +1177,6 @@ body.popup {
   line-height: 1.4;
 }
 
-.resumo .estado-sincronizacao {
-  margin-top: 0;
-}
-
-.estado-sincronizacao {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 0;
-  padding: 1px 7px;
-  border: 1px solid var(--linha);
-  border-radius: 999px;
-  background: var(--superficie-2);
-  color: var(--cinza);
-  font-size: 9px;
-  font-weight: 600;
-}
-
-/* "Atualizado" deixa de competir com os demais indicadores: o estado é
-   discreto e o verde fica só no ponto. */
-.estado-sincronizacao.ok {
-  background: var(--superficie-2);
-  border-color: var(--linha);
-  color: var(--tinta-suave);
-}
-
-.estado-sincronizacao.ok::before {
-  content: "";
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--marca);
-}
-
-.estado-sincronizacao.erro {
-  background: var(--alto-bg);
-  color: var(--alto);
-}
-
-.estado-sincronizacao.atencao {
-  background: var(--medio-bg);
-  color: color-mix(in srgb, var(--medio) 74%, var(--tinta));
-}
-
 .barra-salvar {
   margin-top: 14px;
   padding: 14px 16px;
@@ -1433,12 +1389,14 @@ html[data-tema="escuro"] .botao.marca:hover {
   background: var(--alto);
 }
 
-.estado-local {
-  font-weight: 500;
+/* Mesmo desenho de "Situação da conexão": ponto + texto. Usado por
+   "Alterações não salvas" enquanto o formulário difere do que está gravado. */
+.valor-status.atencao {
+  color: color-mix(in srgb, var(--medio) 76%, var(--tinta));
 }
 
-.estado-local.pendente {
-  color: color-mix(in srgb, var(--medio) 76%, var(--tinta));
+.valor-status.atencao::before {
+  background: var(--medio);
 }
 
 @media (max-width: 640px) {

@@ -543,6 +543,9 @@ test("25 · adições e remoções repetidas não criam anexos fantasmas", async
       avaliarArquivo(win, "print.png", "image/png", "foto-" + ciclo),
     ]);
     await ate(() => linhas(doc).length === 1, `ciclo ${ciclo}: anexo presente`);
+    // A remoção só é um ciclo válido depois que a anexação iniciou a extração;
+    // esperar só a linha do aviso removia o chip antes da leitura dos bytes.
+    await ate(() => eventos.extracoes.length === ciclo, `ciclo ${ciclo}: extração iniciada`);
     chip.remove();
     limparEntrada(doc);
     await ate(() => linhas(doc).length === 0, `ciclo ${ciclo}: anexo removido`, 6000);

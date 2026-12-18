@@ -243,9 +243,6 @@ async function coletarDiagnostico() {
       coletadoEm: new Date().toISOString(),
       eventos: eventos,
     };
-    if (elementos.diagnosticoBuild) {
-      elementos.diagnosticoBuild.textContent = pacote.build;
-    }
     const texto = JSON.stringify(pacote, null, 2);
     if (area) {
       area.textContent = texto;
@@ -292,7 +289,6 @@ document.addEventListener("DOMContentLoaded", function () {
   elementos.diagnostico = document.getElementById("diagnostico");
   elementos.diagnosticoResultado = document.getElementById("diagnostico-resultado");
   elementos.diagnosticoJson = document.getElementById("diagnostico-json");
-  elementos.diagnosticoBuild = document.getElementById("diagnostico-build");
 
   elementos.testar.addEventListener("click", testarConexao);
   if (elementos.diagnostico) {

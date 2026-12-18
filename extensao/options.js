@@ -51,6 +51,12 @@ let sitesConhecidos = [];
 let sitesTotais = [];
 let sitesPendentes = [];
 let configuracaoSalva = null;
+// Último estado carregado e se há edição local ainda não salva. O indicador
+// "Estado de sincronização" usa os dois: mostra "Alterações não salvas"
+// enquanto o formulário difere do que está gravado.
+let ultimoResumo = null;
+let pendenteAtual = false;
+let salvandoAgora = false;
 // Código para o qual a identificação atual foi confirmada. Não muda ao testar
 // um código novo: assim, se o teste falhar, departamento e colaborador antigos
 // continuam válidos até uma conexão bem-sucedida.
@@ -364,14 +370,34 @@ function estadoDaSincronizacao(estado) {
   return { texto: "Sincronizado", chave: "ok" };
 }
 
+function pintarEstadoSincronizacao() {
+  if (!el.estadoSincronizacao) return;
+  if (salvandoAgora) {
+    el.estadoSincronizacao.textContent = "Sincronizando…";
+    el.estadoSincronizacao.className = "valor-status atencao";
+    return;
+  }
+  if (pendenteAtual) {
+    el.estadoSincronizacao.textContent = "Alterações não salvas";
+    el.estadoSincronizacao.className = "valor-status atencao";
+    return;
+  }
+  if (!ultimoResumo || !ultimoResumo.ok) {
+    el.estadoSincronizacao.textContent = "Falha ao atualizar";
+    el.estadoSincronizacao.className = "valor-status erro";
+    return;
+  }
+  const sincronizacao = estadoDaSincronizacao(ultimoResumo);
+  el.estadoSincronizacao.textContent = sincronizacao.texto;
+  el.estadoSincronizacao.className = "valor-status " + sincronizacao.chave;
+}
+
 function atualizarResumo(estado) {
+  ultimoResumo = estado || { ok: false };
   if (!estado || !estado.ok) {
     // Uma resposta perdida não pode deixar "Sincronizando…" na tela para
     // sempre. O estado local continua visível e o próximo ciclo tenta de novo.
-    if (el.estadoSincronizacao) {
-      el.estadoSincronizacao.textContent = "Falha ao atualizar";
-      el.estadoSincronizacao.className = "estado-sincronizacao erro";
-    }
+    pintarEstadoSincronizacao();
     return;
   }
   el.sincronizacao.textContent =
@@ -391,11 +417,7 @@ function atualizarResumo(estado) {
     el.sincronizacao.dataset.tituloBase = titulo;
     el.sincronizacao.title = titulo;
   }
-  const sincronizacao = estadoDaSincronizacao(estado);
-  if (el.estadoSincronizacao) {
-    el.estadoSincronizacao.textContent = sincronizacao.texto;
-    el.estadoSincronizacao.className = "estado-sincronizacao " + sincronizacao.chave;
-  }
+  pintarEstadoSincronizacao();
   // Um pontinho de carregamento visual só existe enquanto há andamento: antes
   // de salvar, o estado é "Não sincronizado", sem animação.
   if (el.versao) {
@@ -434,19 +456,17 @@ function configuracoesDaTela() {
 }
 
 function atualizarPendente() {
-  if (!el.alteracoesPendentes) return;
   if (!configuracaoSalva) {
-    el.alteracoesPendentes.textContent = "—";
-    el.alteracoesPendentes.className = "estado-local";
+    pendenteAtual = false;
+    pintarEstadoSincronizacao();
     return;
   }
   const atual = configuracoesDaTela();
-  const pendente =
+  pendenteAtual =
     atual.apiToken !== configuracaoSalva.apiToken ||
     atual.departamento !== configuracaoSalva.departamento ||
     atual.colaborador !== configuracaoSalva.colaborador;
-  el.alteracoesPendentes.textContent = pendente ? "Alterações não salvas" : "Salvo";
-  el.alteracoesPendentes.className = "estado-local " + (pendente ? "pendente" : "ok");
+  pintarEstadoSincronizacao();
 }
 
 function limparErrosCampos() {
@@ -517,10 +537,8 @@ async function salvar(silencioso, completo) {
   if (!silencioso && el.salvar) {
     el.salvar.disabled = true;
     el.salvar.textContent = "Salvando…";
-    if (el.estadoSincronizacao) {
-      el.estadoSincronizacao.textContent = "Sincronizando…";
-      el.estadoSincronizacao.className = "estado-sincronizacao atencao";
-    }
+    salvandoAgora = true;
+    pintarEstadoSincronizacao();
   }
   try {
     return await executarSalvamento(silencioso, completo);
@@ -532,6 +550,7 @@ async function salvar(silencioso, completo) {
     );
     return false;
   } finally {
+    salvandoAgora = false;
     if (!silencioso && el.salvar) {
       el.salvar.disabled = false;
       el.salvar.textContent = "Salvar conexão e identificação";
@@ -758,7 +777,6 @@ document.addEventListener("DOMContentLoaded", function () {
   el.salvar = document.getElementById("salvar");
   el.versao = document.getElementById("versao-extensao");
   el.tema = document.getElementById("tema-escuro");
-  el.alteracoesPendentes = document.getElementById("alteracoes-pendentes");
 
   // O espelho local pode estar à frente do armazenamento por alguns
   // milissegundos logo após a troca de tema. O maior horário vence, para o
