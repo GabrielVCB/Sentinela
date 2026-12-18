@@ -163,6 +163,7 @@ Cada site de IA declara seus próprios seletores de campo e de botão de envio (
 - Se ainda assim houver mais de um candidato, a escolha usa pontuação (sinais de prompt, posição, visibilidade e tamanho) em vez de casos fixos.
 - Com o campo ausente, o console registra `[Sentinela] compositor não encontrado …` com a lista de áreas editáveis e o motivo de cada descarte, o que permite corrigir o seletor sem adivinhar.
 
+<<<<<<< HEAD
 ### Captura de imagens e PDFs (5.0.6)
 
 Um único gerenciador central representa a composição atual; não existe histórico acumulativo.
@@ -217,6 +218,8 @@ Diagnóstico sem conteúdo: com `diagnosticoAnexos` ligado em `chrome.storage.lo
 
 Nas **Opções** o colaborador informa o código de conexão, o departamento (escolhido na lista devolvida pelo servidor) e o identificador do colaborador — os três obrigatórios para sincronizar — e usa **Testar conexão**. O departamento é guardado também pelo `id`, então renomear uma área no painel não desvincula quem já estava configurado. Os domínios de IAs adicionadas no painel são autorizados na mesma gravação, via permissões opcionais de host.
 
+=======
+>>>>>>> 17700bdae11df52a23c83ea004d5a18fc7472289
 ## Comunicação e sincronização
 
 | Rota | Uso |
