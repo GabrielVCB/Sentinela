@@ -970,6 +970,7 @@ export default function Landing() {
         <div className="border-t border-border">
           <div className={`${CONTEUDO} flex flex-col gap-2 py-4 text-[10px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between`}>
             <span>© {new Date().getFullYear()} Sentinela</span>
+            <span>Desenvolvido por Gabriel Vera Cruz de Brito</span>
           </div>
         </div>
       </footer>
