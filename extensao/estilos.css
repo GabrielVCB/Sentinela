@@ -979,6 +979,42 @@ html[data-tema="escuro"] .tema-bolinha {
 
 body.popup {
   width: 360px;
+  /* Toque leve de transparência no popup (claro e escuro). O cartão de
+     resumo também fica um pouco translúcido para acompanhar o fundo. */
+  background: rgba(247, 248, 247, 0.9);
+  background: color-mix(in srgb, var(--papel) 90%, transparent);
+  backdrop-filter: blur(16px) saturate(1.15);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+}
+
+html:has(body.popup) {
+  background: transparent;
+}
+
+html[data-tema="escuro"] body.popup {
+  background: rgba(7, 9, 8, 0.88);
+  background: color-mix(in srgb, var(--papel) 88%, transparent);
+}
+
+body.popup .resumo-popup {
+  background: rgba(255, 255, 255, 0.86);
+  background: color-mix(in srgb, var(--superficie) 86%, transparent);
+}
+
+html[data-tema="escuro"] body.popup .resumo-popup {
+  background: rgba(14, 18, 17, 0.82);
+  background: color-mix(in srgb, var(--superficie) 82%, transparent);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  body.popup,
+  html[data-tema="escuro"] body.popup,
+  body.popup .resumo-popup,
+  html[data-tema="escuro"] body.popup .resumo-popup {
+    background: var(--papel);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 .popup-topo {

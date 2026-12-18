@@ -665,7 +665,7 @@ async function baixarPreviaImagem(url) {
 
 async function extrairAnexo(anexo) {
   if (!anexo || !anexo.dados) {
-    return { ok: false, erro: "Anexo vazio." };
+    return { ok: false, codigo: "arquivo_vazio", erro: "Anexo vazio." };
   }
   if (anexo.tipo !== "imagem" && anexo.tipo !== "pdf") {
     return { ok: false, erro: "Tipo de anexo não suportado." };
@@ -692,7 +692,11 @@ async function extrairAnexo(anexo) {
   });
 
   if (!resposta || resposta.ok === false) {
-    return { ok: false, erro: (resposta && resposta.erro) || "Falha na extração local." };
+    return {
+      ok: false,
+      codigo: (resposta && resposta.codigo) || "falha_extracao_local",
+      erro: (resposta && resposta.erro) || "Falha na extração local.",
+    };
   }
 
   return { ok: true, texto: String(resposta.texto || "").slice(0, LIMITE_TEXTO_ANEXO) };

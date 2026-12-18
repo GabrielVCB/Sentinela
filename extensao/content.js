@@ -273,7 +273,7 @@
   };
 
   var ROTULOS = { baixo: "Baixo", medio: "Médio", alto: "Alto" };
-  var ROTULOS_ANEXO = { imagem: "Imagem", pdf: "PDF" };
+  var ROTULOS_ANEXO = { imagem: "Imagem", pdf: "PDF", arquivo: "Anexo" };
 
   function plural(total, singular, plural) {
     return total + " " + (Number(total) === 1 ? singular : plural);
@@ -939,6 +939,42 @@
    * (Gemini e Copilot). O filtro de proximidade evita tratar um painel da
    * conversa como faixa de anexos.
    */
+  /** Cartão de anexo a partir do controle de remover (sem depender de img/classe). */
+  function cartaoDoControleDeRemocao(controle, regiao) {
+    if (!controle || controle.nodeType !== 1) return null;
+    var campo = estado.campo;
+    if (campo && (contemElemento(controle, campo) || contemElemento(campo, controle))) return null;
+    try {
+      if (controle.closest("#sentinela-governanca-host")) return null;
+    } catch (erro) {
+      /* sem closest */
+    }
+    var melhor = null;
+    var no = controle;
+    for (var passos = 0; passos < 6; passos++) {
+      var pai = paiNoDom(no);
+      if (!pai || pai.nodeType !== 1) break;
+      if (regiao && (pai === regiao || !contemElemento(regiao, pai))) break;
+      if (campo && (contemElemento(pai, campo) || contemElemento(campo, pai))) break;
+      if (ehRegiaoDeComposicao(pai)) break;
+      if (ehContenedorDeFaixa(pai)) break;
+      var caixa = medidas(pai);
+      if (caixa.width > LARGURA_MAXIMA_CHIP || caixa.height > ALTURA_MAXIMA_CHIP) break;
+      var quantos = 0;
+      try {
+        quantos = pai.querySelectorAll(SELETOR_REMOVER).length;
+      } catch (erro) {
+        quantos = 0;
+      }
+      if (quantos > 1) break;
+      if (Number(caixa.width) >= 24 && Number(caixa.height) >= 24) {
+        melhor = pai;
+      }
+      no = pai;
+    }
+    return melhor;
+  }
+
   function faixasDeAnexoProximas(detalhe) {
     var campo = estado.campo;
     if (!campo || !campo.isConnected) return [];
@@ -947,11 +983,10 @@
     var raiz = campo.getRootNode ? campo.getRootNode() : document;
     var candidatos = [];
     try {
-      candidatos = Array.prototype.slice.call(
-        raiz.querySelectorAll(
-          "[class*='attachment' i], [class*='file-preview' i], [class*='file-chip' i], [class*='upload-preview' i], [class*='anexo' i], [data-testid*='attachment' i], [data-test-id*='attachment' i], [style*='background-image']",
-        ),
-      );
+      candidatos = consultarNaRegiao(
+        raiz,
+        "[class*='attachment' i], [class*='file-preview' i], [class*='file-chip' i], [class*='upload-preview' i], [class*='anexo' i], [data-testid*='attachment' i], [data-test-id*='attachment' i], [style*='background-image']",
+      ).slice(0, 120);
     } catch (erro) {
       candidatos = [];
     }
@@ -959,7 +994,7 @@
     // própria miniatura é o sinal independente de seletor.
     var miniaturas = [];
     try {
-      miniaturas = Array.prototype.slice.call(raiz.querySelectorAll("img"));
+      miniaturas = consultarNaRegiao(raiz, "img").slice(0, 60);
     } catch (erro) {
       miniaturas = [];
     }
@@ -967,6 +1002,26 @@
       var cartaoDaImagem = cartaoDaMiniaturaProxima(miniaturas[m]);
       if (cartaoDaImagem && candidatos.indexOf(cartaoDaImagem) < 0) {
         candidatos.push(cartaoDaImagem);
+      }
+    }
+    // O controle de remover é prova de cartão mesmo quando a miniatura virou
+    // ícone e o nome ficou truncado (Gemini depois do upload).
+    var controles = [];
+    try {
+      controles = consultarNaRegiao(
+        raiz,
+        "button[aria-label*='remove' i], button[aria-label*='remover' i], " +
+          "button[aria-label*='excluir' i], button[aria-label*='delete' i], " +
+          "[role='button'][aria-label*='remove' i], [role='button'][aria-label*='remover' i], " +
+          "[role='button'][aria-label*='excluir' i], [role='button'][aria-label*='delete' i]",
+      ).slice(0, 40);
+    } catch (erro) {
+      controles = [];
+    }
+    for (var c = 0; c < controles.length; c++) {
+      var cartaoDoControle = cartaoDoControleDeRemocao(controles[c], null);
+      if (cartaoDoControle && candidatos.indexOf(cartaoDoControle) < 0) {
+        candidatos.push(cartaoDoControle);
       }
     }
     var faixas = [];
@@ -1035,6 +1090,12 @@
         chrome.runtime.sendMessage({ tipo: "BAIXAR_PREVIA", url: url }, function (resposta) {
           clearTimeout(limite);
           if (chrome.runtime.lastError || !resposta || !resposta.ok || !resposta.dados) {
+            registrarDiagnostico("PREVIA_FUNDO", {
+              ok: false,
+              motivo:
+                (resposta && resposta.motivo) ||
+                (chrome.runtime.lastError ? "service worker indisponível" : "resposta inválida"),
+            });
             concluir(null);
             return;
           }
@@ -1048,6 +1109,14 @@
         clearTimeout(limite);
         concluir(null);
       }
+      setTimeout(function () {
+        if (!respondido) {
+          registrarDiagnostico("PREVIA_FUNDO", {
+            ok: false,
+            motivo: "sem resposta do service worker",
+          });
+        }
+      }, 4100);
     });
   }
 
@@ -1123,74 +1192,64 @@
         if (!observacao) return null;
         var regiao = contexto && contexto.regiao;
         var no = observacao.elemento;
+        var cartao = cartaoLogicoDe(no, regiao) || cartaoDeUmArquivo(no);
+        var nomes = cartao ? nomesDentro(cartao) : [];
+        var nomeCru = nomes.length === 1 ? nomes[0].rotulo : "";
+        var nomeLimpo = nomeCru ? limparPrefixoDeEnvio(nomeCru) : "";
+        var temPrefixo = Boolean(nomeLimpo) && nomeLimpo !== String(nomeCru).trim();
+        var alvo = cartao || observacao.cartao || no;
+        var falhou =
+          textoIndicaFalhaDeUpload(alvo) || textoIndicaFalhaDeUpload(observacao.cartao);
+        var emEnvio =
+          textoIndicaEstadoEnvio(alvo) ||
+          (observacao.estadoUpload === "enviando" && !nomeLimpo);
         // Rótulo escrito (ícone/texto do upload sem miniatura): pode chegar
-        // como "Enviando arquivo.pdf" ou "Falha no upload" no cartão.
-        if (observacao.tipo !== "imagem") {
-          var rotuloLimpo = limparPrefixoDeEnvio(observacao.rotulo || "");
-          var mudouRotulo = Boolean(rotuloLimpo) && rotuloLimpo !== observacao.rotulo;
-          var cartaoTexto = cartaoDeUmArquivo(no) || observacao.cartao || no;
-          var falhaTexto = textoIndicaFalhaDeUpload(cartaoTexto) || textoIndicaFalhaDeUpload(observacao.cartao);
-          if (!mudouRotulo && !falhaTexto) return null;
+        // como "Enviando arquivo.pdf", "Processando arquivo.pdf" ou
+        // "Falha no upload" no cartão.
+        if (observacao.tipo !== "imagem" || (!observacao.imagem && !observacao.origem)) {
+          if (!nomeLimpo && !falhou && !emEnvio) return null;
           var ajusteTexto = {
-            motivo: falhaTexto ? "falha de upload no cartão" : "prefixo de estado de envio removido",
+            motivo: falhou
+              ? "falha de upload no cartão"
+              : nomeLimpo
+                ? "rótulo de estado removido"
+                : "estado de envio no cartão",
           };
-          if (mudouRotulo) {
-            ajusteTexto.rotulo = rotuloLimpo;
-            ajusteTexto.tipo = tipoDoRotulo(rotuloLimpo);
-            ajusteTexto.estadoUpload = "enviando";
-          }
-          if (falhaTexto) ajusteTexto.estadoUpload = "falha";
-          return ajusteTexto;
-        }
-        for (var passos = 0; passos < 3; passos++) {
-          var pai = paiNoDom(no);
-          if (!pai || pai.nodeType !== 1 || pai === regiao) return null;
-          if (!contemElemento(regiao, pai)) return null;
-          if (estado.campo && (contemElemento(pai, estado.campo) || contemElemento(estado.campo, pai))) {
+          if (nomeLimpo && NOME_DE_ARQUIVO.test(nomeLimpo)) {
+            ajusteTexto.rotulo = nomeLimpo;
+            ajusteTexto.tipo = tipoDoRotulo(nomeLimpo);
+          } else if (nomeLimpo) {
             return null;
           }
-          var caixa = medidas(pai);
-          if (caixa.width > LARGURA_MAXIMA_CHIP || caixa.height > ALTURA_MAXIMA_CHIP) return null;
-          var nomes = nomesDentro(pai);
-          var botoes = 0;
-          try {
-            botoes = pai.querySelectorAll(
-              "button, [role='button'], [aria-label*='remove' i], [aria-label*='remover' i]",
-            ).length;
-          } catch (erro) {
-            botoes = 0;
-          }
-          if (nomes.length === 1) {
-            var nomeCru = nomes[0].rotulo;
-            var nomeLimpo = limparPrefixoDeEnvio(nomeCru);
-            var temPrefixo = Boolean(nomeLimpo) && nomeLimpo !== nomeCru;
-            // O cartão de upload pode ainda não ter o botão de remover. O
-            // prefixo "Enviando" é o sinal de que é o MESMO cartão em estado
-            // transitório, não um segundo arquivo.
-            if (botoes === 1 || (botoes === 0 && temPrefixo)) {
-              var tipo = tipoDoRotulo(nomeLimpo);
-              var ajuste = {
-                tipo: tipo,
-                rotulo: nomeLimpo,
-                motivo: "nome do cartão em ramo irmão",
-              };
-              var falhou = textoIndicaFalhaDeUpload(pai);
-              if (falhou) {
-                ajuste.estadoUpload = "falha";
-                ajuste.motivo = "falha de upload no cartão";
-              } else if (temPrefixo) {
-                ajuste.estadoUpload = "enviando";
-                ajuste.motivo = "prefixo de estado de envio removido";
-              }
-              return ajuste;
-            }
-          }
-          if (nomes.length > 1 || botoes > 1) return null;
-          no = pai;
+          if (falhou) ajusteTexto.estadoUpload = "falha";
+          else if (emEnvio || temPrefixo) ajusteTexto.estadoUpload = "enviando";
+          return ajusteTexto;
         }
-        var cartaoDaImagem = observacao.cartao || cartaoDeUmArquivo(observacao.elemento);
-        if (textoIndicaFalhaDeUpload(cartaoDaImagem)) {
-          return { estadoUpload: "falha", motivo: "falha de upload no cartão" };
+        var ajuste = null;
+        if (nomeLimpo && NOME_DE_ARQUIVO.test(nomeLimpo)) {
+          ajuste = {
+            tipo: tipoDoRotulo(nomeLimpo),
+            rotulo: nomeLimpo,
+            motivo: "nome do cartão em ramo irmão",
+          };
+        }
+        if (falhou) {
+          return {
+            estadoUpload: "falha",
+            motivo: "falha de upload no cartão",
+          };
+        }
+        if (ajuste) {
+          if (emEnvio || temPrefixo) {
+            ajuste.estadoUpload = "enviando";
+            ajuste.motivo = temPrefixo
+              ? "prefixo de estado de envio removido"
+              : "estado de envio no cartão";
+          }
+          return ajuste;
+        }
+        if (emEnvio) {
+          return { estadoUpload: "enviando", motivo: "estado de envio no cartão" };
         }
         return null;
       },
@@ -1302,20 +1361,42 @@
   // envio ("Enviando foto.png", "Uploading foto.png"). Esse prefixo é estado
   // visual do upload, nunca parte do nome nem uma nova anexação.
   var PREFIXO_ENVIO =
-    /^(?:(?:enviando|uploading|sending|carregando|anexando)\s+|fazendo\s+upload(?:\s+de)?\s+)/i;
+    /^(?:(?:enviando|uploading|sending|carregando|anexando|processando|processing|preparando|preparing|analisando|analyzing)[\s.:…–—-]+|fazendo\s+upload(?:\s+de)?[\s.:…–—-]+)/i;
+  // O estado também pode vir depois do nome ("image.png Processando").
+  var SUFIXO_ENVIO =
+    /\s*[\(\[|·–—-]?\s*(?:enviando|uploading|sending|carregando|anexando|processando|processing|preparando|preparing|analisando|analyzing|anexado\s+no\s+chat)\s*[\)\]]?\s*[.…]*$/i;
+  // Rótulo composto só por estado de interface nunca é nome de arquivo.
+  var TEXTO_SO_ESTADO =
+    /^(?:enviando|uploading|sending|carregando|anexando|processando|processing|preparando|preparing|analisando|analyzing|anexado(?:\s+no\s+chat)?|falha\s+no\s+upload|upload\s+failed)\s*[.…]*$/i;
   // O texto do cartão junta o nome e a mensagem sem espaço
   // ("...pngFalha no upload"), então não há fronteira de palavra antes dela.
   var SINAL_FALHA_UPLOAD =
     /(?:falha\s+no\s+upload|falha\s+ao\s+enviar|erro\s+no\s+upload|upload\s+falhou|upload\s+failed|failed\s+to\s+upload|n[ãa]o\s+foi\s+poss[íi]vel\s+enviar)\b/i;
+  var SINAL_ESTADO_ENVIO =
+    /\b(?:enviando|uploading|sending|carregando|anexando|processando|processing|preparando|preparing|analisando|analyzing)\b/i;
 
   function limparPrefixoDeEnvio(rotulo) {
     var texto = String(rotulo || "").replace(/\s+/g, " ").trim();
-    for (var i = 0; i < 3; i++) {
-      var limpo = texto.replace(PREFIXO_ENVIO, "");
-      if (limpo === texto) break;
-      texto = limpo.trim();
+    for (var i = 0; i < 4; i++) {
+      var antes = texto;
+      texto = texto.replace(PREFIXO_ENVIO, "").trim();
+      texto = texto.replace(SUFIXO_ENVIO, "").trim();
+      if (texto === antes) break;
     }
+    if (TEXTO_SO_ESTADO.test(texto)) return "";
     return texto;
+  }
+
+  function textoIndicaEstadoEnvio(elemento) {
+    if (!elemento || elemento.nodeType !== 1) return false;
+    var texto = "";
+    try {
+      texto = String(elemento.textContent || "").replace(/\s+/g, " ").trim();
+    } catch (erro) {
+      return false;
+    }
+    if (!texto || texto.length > 600) return false;
+    return SINAL_ESTADO_ENVIO.test(texto);
   }
 
   /** Nome comparável: sem prefixo de estado de envio e sem caixa alta. */
@@ -1363,7 +1444,9 @@
     "button[aria-label*='remove' i], button[aria-label*='remover' i], " +
     "button[aria-label*='excluir' i], button[aria-label*='delete' i], " +
     "button[aria-label*='fechar' i], button[aria-label*='close' i], " +
-    "button[title*='remove' i], button[title*='remover' i], button[title*='delete' i]";
+    "button[title*='remove' i], button[title*='remover' i], button[title*='delete' i], " +
+    "[role='button'][aria-label*='remove' i], [role='button'][aria-label*='remover' i], " +
+    "[role='button'][aria-label*='excluir' i], [role='button'][aria-label*='delete' i]";
   // Confirmações antes de afirmar que uma representação sumiu. Duas leituras
   // só valem como duas confirmações se forem independentes no tempo: o mesmo
   // MutationObserver dispara várias sincronizações no mesmo quadro e, antes,
@@ -1382,7 +1465,7 @@
   var PRAZO_ANEXO_NAO_DESENHADO = 6000;
   // Etiqueta do build de diagnóstico. Não altera comportamento: serve para
   // confirmar, no navegador, que o código em execução é o deste arquivo.
-  var DIAG_BUILD = "5.0.7-fix7";
+  var DIAG_BUILD = "5.0.8-fix8";
   var INTERVALO_NOVA_CAPTURA = 20000;
   // Leitura de bytes sem fim (FileReader travado, arquivo preso, aba suspensa).
   // O vigia de operações encerra em falha declarada, nunca em "lendo…".
@@ -1838,6 +1921,165 @@
     return null;
   }
 
+  /** Faixa/portal que agrupa vários cartões: nunca é um cartão único. */
+  function ehContenedorDeFaixa(elemento) {
+    if (!elemento || elemento.nodeType !== 1) return false;
+    var marca = "";
+    try {
+      marca =
+        String(elemento.getAttribute("class") || "") +
+        " " +
+        String(elemento.getAttribute("id") || "") +
+        " " +
+        String(elemento.getAttribute("data-testid") || "") +
+        " " +
+        String(elemento.getAttribute("data-test-id") || "");
+    } catch (erro) {
+      marca = "";
+    }
+    return /(?:^|[\s_-])(?:attachment-strip|attachment-tray|attachment-list|composer-attachments|prompt-attachment-strip|attachments|chip-strip|file-strip|upload-strip|preview-strip)(?:$|[\s_-])/i.test(
+      marca,
+    );
+  }
+
+  /**
+   * Maior contêiner pequeno que ainda representa UM único anexo. Sobe pelo DOM
+   * enquanto não encontrar um segundo nome, uma segunda miniatura ou um segundo
+   * controle de remover. Miniatura, nome e texto de estado do MESMO cartão
+   * chegam ao mesmo elemento; dois chips distintos (mesmo com o mesmo nome)
+   * param cada um no próprio cartão.
+   */
+  function cartaoLogicoDe(elemento, regiao) {
+    if (!elemento || elemento.nodeType !== 1) return null;
+    var no = elemento;
+    var melhor = null;
+    for (var passos = 0; passos < 6; passos++) {
+      var pai = paiNoDom(no);
+      if (!pai || pai.nodeType !== 1) break;
+      if (regiao && (pai === regiao || !contemElemento(regiao, pai))) break;
+      if (estado.campo && (contemElemento(pai, estado.campo) || contemElemento(estado.campo, pai))) {
+        break;
+      }
+      if (ehRegiaoDeComposicao(pai)) break;
+      if (ehContenedorDeFaixa(pai)) break;
+      var caixa = medidas(pai);
+      if (caixa.width > LARGURA_MAXIMA_CHIP || caixa.height > ALTURA_MAXIMA_CHIP) break;
+      var nomes = nomesDentro(pai);
+      if (nomes.length > 1) break;
+      var imagensDeAnexo = 0;
+      try {
+        var imagens = pai.querySelectorAll("img");
+        for (var i = 0; i < imagens.length; i++) {
+          if (imagens[i] === elemento || ehMiniaturaDeAnexo(imagens[i])) imagensDeAnexo++;
+        }
+      } catch (erro) {
+        imagensDeAnexo = 0;
+      }
+      if (imagensDeAnexo > 1) break;
+      var controles = 0;
+      try {
+        controles = pai.querySelectorAll(SELETOR_REMOVER).length;
+      } catch (erro) {
+        controles = 0;
+      }
+      if (controles > 1) break;
+      melhor = pai;
+      no = pai;
+    }
+    return melhor;
+  }
+
+  /**
+   * Unifica as observações que são representações do MESMO cartão. É o que
+   * impede que "miniatura sem nome" + "Processando arquivo.png" virem duas
+   * pendências além do registro do arquivo. Dois cartões distintos nunca são
+   * unidos, mesmo quando exibem nomes iguais.
+   */
+  function unificarObservacoesPorCartao(observacoes, regiao) {
+    if (!observacoes || observacoes.length < 2) return observacoes;
+    var grupos = [];
+    for (var i = 0; i < observacoes.length; i++) {
+      var observacao = observacoes[i];
+      var cartao = cartaoLogicoDe(observacao.elemento, regiao);
+      if (!cartao) {
+        grupos.push({ cartao: null, itens: [observacao] });
+        continue;
+      }
+      var grupo = null;
+      for (var g = 0; g < grupos.length; g++) {
+        if (grupos[g].cartao === cartao) {
+          grupo = grupos[g];
+          break;
+        }
+      }
+      if (!grupo) {
+        grupo = { cartao: cartao, itens: [] };
+        grupos.push(grupo);
+      }
+      grupo.itens.push(observacao);
+    }
+    var houveUniao = false;
+    var resultado = [];
+    grupos.forEach(function (grupo) {
+      if (grupo.itens.length === 1) {
+        resultado.push(grupo.itens[0]);
+        return;
+      }
+      houveUniao = true;
+      var base = grupo.itens[0];
+      for (var b = 0; b < grupo.itens.length; b++) {
+        if (grupo.itens[b].imagem) {
+          base = grupo.itens[b];
+          break;
+        }
+      }
+      var unificado = Object.assign({}, base);
+      unificado.cartao = grupo.cartao;
+      unificado.grupo = grupo.cartao;
+      var rotuloEscolhido = "";
+      var tipoEscolhido = "";
+      var estadoEscolhido = "";
+      grupo.itens.forEach(function (item) {
+        if (item.rotulo) {
+          var limpo = limparPrefixoDeEnvio(item.rotulo);
+          if (!limpo || TEXTO_SO_ESTADO.test(limpo)) return;
+          if (NOME_DE_ARQUIVO.test(limpo)) {
+            if (!rotuloEscolhido || limpo.length > rotuloEscolhido.length) {
+              rotuloEscolhido = limpo;
+              tipoEscolhido = tipoDoRotulo(limpo);
+            }
+          }
+        }
+        if (item.estadoUpload === "falha") estadoEscolhido = "falha";
+        else if (item.estadoUpload === "enviando" && estadoEscolhido !== "falha") {
+          estadoEscolhido = "enviando";
+        }
+        if (!unificado.adaptador && item.adaptador) unificado.adaptador = item.adaptador;
+      });
+      if (rotuloEscolhido) unificado.rotulo = rotuloEscolhido;
+      if (tipoEscolhido) unificado.tipo = tipoEscolhido;
+      if (estadoEscolhido) unificado.estadoUpload = estadoEscolhido;
+      unificado.chave = chaveDaObservacao(unificado);
+      unificado.assinatura = assinaturaDaObservacao(
+        unificado.elemento,
+        unificado.tipo + "|" + normalizarRotulo(unificado.rotulo),
+      );
+      resultado.push(unificado);
+      var marca = "unificado|" + identidadeDoElemento(grupo.cartao);
+      if (!composicao.ajustesVistos[marca]) {
+        if (Object.keys(composicao.ajustesVistos).length > 40) composicao.ajustesVistos = {};
+        composicao.ajustesVistos[marca] = true;
+        registrarDiagnostico("OBSERVACOES_UNIFICADAS", {
+          cartao: identidadeDoElemento(grupo.cartao),
+          tipo: unificado.tipo,
+          quantidade: grupo.itens.length,
+          motivo: "representações do mesmo cartão de anexo",
+        });
+      }
+    });
+    return houveUniao ? resultado : observacoes;
+  }
+
   function cartaoCompartilhado(elemento, cartao, ancoras) {
     if (!elemento || !ancoras || !ancoras.length) return null;
     var proprio = cartao || cartaoDeUmArquivo(elemento);
@@ -2012,6 +2254,7 @@
         }
       }
     }
+    observacoes = unificarObservacoesPorCartao(observacoes, regiao);
     return observacoes;
   }
 
@@ -2038,15 +2281,13 @@
       if (estado.campo && contemElemento(estado.campo, controle)) continue;
       var cartao = null;
       var no = controle;
-      for (var passos = 0; passos < 4; passos++) {
+      for (var passos = 0; passos < 6; passos++) {
         var pai = paiNoDom(no);
         if (!pai || pai.nodeType !== 1) break;
-        if (estado.campo && contemElemento(pai, estado.campo)) break;
+        if (estado.campo && (contemElemento(pai, estado.campo) || contemElemento(estado.campo, pai))) break;
+        if (ehRegiaoDeComposicao(pai)) break;
+        if (ehContenedorDeFaixa(pai)) break;
         var caixa = medidas(pai);
-        if (!(caixa.width >= 48 && caixa.height >= 32)) {
-          no = pai;
-          continue;
-        }
         if (caixa.width > LARGURA_MAXIMA_CHIP || caixa.height > ALTURA_MAXIMA_CHIP) break;
         var quantos = 0;
         try {
@@ -2054,11 +2295,8 @@
         } catch (erro) {
           quantos = 0;
         }
-        if (quantos === 1) {
-          cartao = pai;
-          break;
-        }
         if (quantos > 1) break;
+        if (quantos === 1) cartao = pai;
         no = pai;
       }
       if (!cartao || cartoes.indexOf(cartao) >= 0) continue;
@@ -2082,6 +2320,70 @@
   }
 
   /**
+   * Cartões pequenos com classe de anexo, mesmo sem miniatura e sem nome
+   * legível (Gemini troca a prévia por um chip de arquivo). Não conta o
+   * contêiner da faixa: se houver um cartão-filho candidato, só o filho conta.
+   */
+  function cartoesDeAnexoPorClasse(raiz, observacoes, existentes) {
+    if (!raiz) return [];
+    var candidatos = [];
+    try {
+      candidatos = consultarNaRegiao(
+        raiz,
+        "[class*='attachment' i], [class*='file-chip' i], [class*='file-preview' i], [class*='upload-preview' i], [data-testid*='attachment' i], [data-test-id*='attachment' i]",
+      ).slice(0, 80);
+    } catch (erro) {
+      candidatos = [];
+    }
+    var filtrados = [];
+    for (var i = 0; i < candidatos.length; i++) {
+      var no = candidatos[i];
+      if (!no || no.nodeType !== 1 || !no.isConnected) continue;
+      if (no === raiz) continue;
+      if (ehContenedorDeFaixa(no)) continue;
+      if (estado.campo && (contemElemento(no, estado.campo) || contemElemento(estado.campo, no))) continue;
+      if (!elementoVisivel(no)) continue;
+      var caixa = medidas(no);
+      if (!(Number(caixa.width) >= 24 && Number(caixa.height) >= 24)) continue;
+      if (caixa.width > LARGURA_MAXIMA_CHIP || caixa.height > ALTURA_MAXIMA_CHIP) continue;
+      var contemOutro = false;
+      for (var j = 0; j < candidatos.length; j++) {
+        if (candidatos[j] !== no && contemElemento(no, candidatos[j])) {
+          contemOutro = true;
+          break;
+        }
+      }
+      if (contemOutro) continue;
+      filtrados.push(no);
+    }
+    var cartoes = [];
+    filtrados.forEach(function (no) {
+      var coberto = false;
+      for (var o = 0; o < observacoes.length; o++) {
+        var nucleo = observacoes[o].cartao || observacoes[o].grupo || observacoes[o].elemento;
+        if (!nucleo) continue;
+        if (nucleo === no || contemElemento(no, nucleo) || contemElemento(nucleo, no)) {
+          coberto = true;
+          break;
+        }
+      }
+      if (coberto) return;
+      for (var e = 0; e < existentes.length; e++) {
+        if (
+          existentes[e] === no ||
+          contemElemento(no, existentes[e]) ||
+          contemElemento(existentes[e], no)
+        ) {
+          coberto = true;
+          break;
+        }
+      }
+      if (!coberto) cartoes.push(no);
+    });
+    return cartoes;
+  }
+
+  /**
    * Composição completa: a região reconhecida MAIS as faixas que a integração
    * aponta (portal de prévia). Deduplica por elemento — o mesmo chip visto por
    * dois caminhos é um só.
@@ -2092,6 +2394,7 @@
     var adaptador = adaptadorAtual();
     composicao.faixasLidas = 0;
     composicao.cartoesSemRepresentacao = 0;
+    composicao.cartoesSemLista = [];
     if (!adaptador || typeof adaptador.regioesDeAnexos !== "function") {
       return observacoes;
     }
@@ -2130,11 +2433,16 @@
     var colecionarCartoes = function (raiz) {
       if (!raiz || !raiz.isConnected) return;
       var lista = cartoesDeAnexoSemRepresentacao(raiz, observacoes);
+      var porClasse = cartoesDeAnexoPorClasse(raiz, observacoes, cartoes.concat(lista));
+      lista = lista.concat(porClasse);
       for (var c = 0; c < lista.length; c++) {
         if (cartoes.indexOf(lista[c]) >= 0) continue;
         var aninhado = false;
         for (var d = 0; d < cartoes.length; d++) {
-          if (contemElemento(cartoes[d], lista[c])) {
+          if (
+            contemElemento(cartoes[d], lista[c]) ||
+            contemElemento(lista[c], cartoes[d])
+          ) {
             aninhado = true;
             break;
           }
@@ -2144,6 +2452,7 @@
     };
     if (regiao) colecionarCartoes(regiao);
     for (var cx = 0; cx < extras.length; cx++) colecionarCartoes(extras[cx]);
+    composicao.cartoesSemLista = cartoes;
     composicao.cartoesSemRepresentacao = cartoes.length;
     if (extras.length) {
       var marcaRegiao = adaptador.id + "|" + extras.length + "|" + observacoes.length;
@@ -2327,12 +2636,32 @@
     return identidade;
   }
 
+  function sanitizarErroTecnico(valor) {
+    var texto = String(valor || "").toLowerCase();
+    if (!texto) return "";
+    if (/tempo esgotado|timeout/.test(texto)) return "tempo_esgotado";
+    if (/extensão indisponível|receiving end|message port/.test(texto)) {
+      return "extensao_indisponivel";
+    }
+    if (/extensão recarregada|context invalidated/.test(texto)) return "extensao_recarregada";
+    if (/arquivo grande/.test(texto)) return "arquivo_grande";
+    if (/vazio|empty/.test(texto)) return "arquivo_vazio";
+    if (/bytes|leitura|file read|cancel/.test(texto)) return "falha_leitura_bytes";
+    if (/ocr|tesseract|ler a imagem|imagem/.test(texto)) return "falha_ocr";
+    if (/pdf/.test(texto)) return "falha_pdf";
+    if (/offscreen|extração|extracao/.test(texto)) return "falha_extracao_local";
+    return "erro_local";
+  }
+
   function eventoDeAnexo(registro, evento, dados) {
     var extra = dados || {};
     registrarDiagnostico(evento, {
       anexo: registro ? registro.id : extra.anexo || "",
       tipo: registro ? registro.tipo : extra.tipo || "",
       via: registro ? registro.via : extra.via || "",
+      origemCaptura: registro ? registro.via : extra.via || "",
+      arquivoOriginal: registro ? Boolean(registro.arquivoOriginal) : extra.arquivoOriginal,
+      origemBytes: registro ? registro.origemBytes || "" : extra.origemBytes || "",
       cartao: registro
         ? identidadeDoElemento(registro.cartaoVisual)
         : extra.cartao || "",
@@ -2343,6 +2672,16 @@
         extra.para !== undefined ? extra.para : registro ? estadoDoRegistro(registro) : "",
       operacao: registro ? registro.operacao : extra.operacao || 0,
       geracao: composicao.geracao,
+      etapa: extra.etapa || "",
+      leituraInicioEm: registro ? registro.leituraInicioEm || 0 : extra.leituraInicioEm,
+      leituraFimEm: registro ? registro.leituraFimEm || 0 : extra.leituraFimEm,
+      ocrInicioEm: registro ? registro.ocrInicioEm || 0 : extra.ocrInicioEm,
+      ocrFimEm: registro ? registro.ocrFimEm || 0 : extra.ocrFimEm,
+      erroTecnico: extra.erroTecnico || "",
+      ok: extra.ok,
+      bytes: extra.bytes,
+      bytesEsperados: extra.bytesEsperados,
+      caracteres: extra.caracteres,
       motivo: extra.motivo || "",
       ms: extra.ms || 0,
       deteccoes: extra.deteccoes,
@@ -2357,6 +2696,8 @@
     eventoDeAnexo(registro, evento, {
       de: antes,
       para: estadoDoRegistro(registro),
+      etapa: extra.etapa || "",
+      erroTecnico: extra.erroTecnico || "",
       motivo: motivo || "",
       ms: extra.ms || 0,
       deteccoes: extra.deteccoes,
@@ -2665,29 +3006,69 @@
     var arquivo = registro.fonte;
     if (!arquivo) {
       // Sem fonte não há o que ler: falha explícita, nunca "lendo…" eterno.
-      mudarEstado(registro, "erro", "ANALYSIS_FAILED", "arquivo sem fonte de bytes");
+      mudarEstado(registro, "erro", "ANALYSIS_FAILED", "arquivo sem fonte de bytes", {
+        etapa: "leitura_bytes_inicio",
+        erroTecnico: "bytes_indisponiveis",
+      });
       registro.erro = "bytes indisponíveis";
       analisar();
       return;
     }
     if (arquivo.size > LIMITE_ARQUIVO) {
-      mudarEstado(registro, "erro", "ANALYSIS_FAILED", "arquivo grande");
+      mudarEstado(registro, "erro", "ANALYSIS_FAILED", "arquivo grande", {
+        etapa: "leitura_bytes_inicio",
+        erroTecnico: "arquivo_grande",
+      });
       registro.erro = "arquivo grande";
       registro.fonte = null;
       analisar();
       return;
     }
+    registro.leituraInicioEm = Date.now();
+    registro.leituraFimEm = 0;
+    registro.origemBytes =
+      registro.via === "preview"
+        ? "prévia visual"
+        : registro.arquivoOriginal && arquivo === registro.arquivoOriginal
+          ? "arquivo original"
+          : "evento nativo";
     var leitor = new FileReader();
     leitor.onerror = function () {
       if (!registroAtivo(registro)) return;
-      mudarEstado(registro, "erro", "ANALYSIS_FAILED", "falha ao ler os bytes");
+      registro.leituraFimEm = Date.now();
+      eventoDeAnexo(registro, "BYTES_FAILED", {
+        de: estadoDoRegistro(registro),
+        para: estadoDoRegistro(registro),
+        etapa: "leitura_bytes_fim",
+        motivo: "falha ao ler os bytes",
+        erroTecnico: "falha_leitura_bytes",
+        ms: registro.leituraFimEm - registro.leituraInicioEm,
+      });
+      mudarEstado(registro, "erro", "ANALYSIS_FAILED", "falha ao ler os bytes", {
+        etapa: "leitura_bytes_fim",
+        erroTecnico: "falha_leitura_bytes",
+        ms: registro.leituraFimEm - registro.leituraInicioEm,
+      });
       registro.erro = "falha ao ler";
       registro.fonte = null;
       analisar();
     };
     leitor.onabort = function () {
       if (!registroAtivo(registro)) return;
-      mudarEstado(registro, "erro", "ANALYSIS_FAILED", "leitura cancelada");
+      registro.leituraFimEm = Date.now();
+      eventoDeAnexo(registro, "BYTES_FAILED", {
+        de: estadoDoRegistro(registro),
+        para: estadoDoRegistro(registro),
+        etapa: "leitura_bytes_fim",
+        motivo: "leitura cancelada",
+        erroTecnico: "leitura_cancelada",
+        ms: registro.leituraFimEm - registro.leituraInicioEm,
+      });
+      mudarEstado(registro, "erro", "ANALYSIS_FAILED", "leitura cancelada", {
+        etapa: "leitura_bytes_fim",
+        erroTecnico: "leitura_cancelada",
+        ms: registro.leituraFimEm - registro.leituraInicioEm,
+      });
       registro.erro = "leitura cancelada";
       registro.fonte = null;
       analisar();
@@ -2697,11 +3078,14 @@
       var resultado = String(leitor.result || "");
       registro.base64 = resultado.indexOf(",") >= 0 ? resultado.split(",")[1] : resultado;
       registro.bytesLidos = true;
+      registro.leituraFimEm = Date.now();
       eventoDeAnexo(registro, "BYTES_READY", {
         de: estadoDoRegistro(registro),
         para: estadoDoRegistro(registro),
+        etapa: "leitura_bytes_fim",
         motivo: "FileReader concluiu",
         bytes: registro.base64 ? registro.base64.length : 0,
+        ms: registro.leituraFimEm - registro.leituraInicioEm,
       });
       // Os bytes já estão na memória da aba: o File não é mais necessário.
       registro.fonte = null;
@@ -2716,18 +3100,26 @@
     eventoDeAnexo(registro, "BYTES_READING", {
       de: estadoDoRegistro(registro),
       para: estadoDoRegistro(registro),
+      etapa: "leitura_bytes_inicio",
       motivo: "FileReader iniciado",
+      bytesEsperados: Number(arquivo.size) || 0,
     });
     try {
       leitor.readAsDataURL(arquivo);
     } catch (erro) {
       var motivoLeitura = String((erro && erro.name) || "falha ao ler");
+      registro.leituraFimEm = Date.now();
       eventoDeAnexo(registro, "BYTES_FAILED", {
         de: estadoDoRegistro(registro),
         para: estadoDoRegistro(registro),
+        etapa: "leitura_bytes_inicio",
         motivo: motivoLeitura,
+        erroTecnico: sanitizarErroTecnico(motivoLeitura),
       });
-      mudarEstado(registro, "erro", "ANALYSIS_FAILED", motivoLeitura);
+      mudarEstado(registro, "erro", "ANALYSIS_FAILED", motivoLeitura, {
+        etapa: "leitura_bytes_inicio",
+        erroTecnico: sanitizarErroTecnico(motivoLeitura),
+      });
       registro.erro = "bytes indisponíveis";
       registro.fonte = null;
       analisar();
@@ -2766,12 +3158,21 @@
     // (worker ocupado, aba suspensa, operação substituída), a varredura marca o
     // anexo como não verificado em vez de deixá-lo "analisando" para sempre.
     registro.iniciadoEm = Date.now();
+    registro.ocrInicioEm = registro.iniciadoEm;
+    registro.ocrFimEm = 0;
     registro.prazoMs = registro.tipo === "pdf" ? 40000 : 25000;
     registro.base64 = null;
     registro.bytesLidos = false;
     registro.fonte = null;
     mudarEstado(registro, "analisando", "ANALYSIS_STARTED", "extração local", {
       ms: 0,
+      etapa: "ocr_inicio",
+    });
+    eventoDeAnexo(registro, "OCR_STARTED", {
+      de: estadoDoRegistro(registro),
+      para: estadoDoRegistro(registro),
+      etapa: "ocr_inicio",
+      motivo: registro.tipo === "pdf" ? "extração local de PDF" : "OCR local da imagem",
     });
     registro.erro = null;
     analisar();
@@ -2788,13 +3189,19 @@
           eventoDeAnexo(registro, "RESULT_DISCARDED", {
             de: "analisando",
             para: estadoDoRegistro(registro),
-            motivo: "operação substituída",
+            etapa: "ocr_fim",
+            motivo: !registroAtivo(registro)
+              ? "registro removido da composição"
+              : "operação substituída",
             ms: Date.now() - inicio,
           });
           return;
         }
+        registro.ocrFimEm = Date.now();
         mudarEstado(registro, "erro", "ANALYSIS_FAILED", "tempo esgotado", {
           ms: Date.now() - inicio,
+          etapa: "ocr_fim",
+          erroTecnico: "tempo_esgotado",
         });
         registro.erro = "tempo esgotado";
         analisar();
@@ -2821,15 +3228,38 @@
             eventoDeAnexo(registro, "RESULT_DISCARDED", {
               de: "analisando",
               para: estadoDoRegistro(registro),
-              motivo: "fora da composição atual",
+              etapa: "ocr_fim",
+              motivo: !registroAtivo(registro)
+                ? "registro removido da composição"
+                : "operação substituída",
+              ms: Date.now() - inicio,
+            });
+            eventoDeAnexo(registro, "OCR_FINISHED", {
+              de: estadoDoRegistro(registro),
+              para: estadoDoRegistro(registro),
+              etapa: "ocr_fim",
+              motivo: "resultado descartado",
+              ok: false,
               ms: Date.now() - inicio,
             });
             return;
           }
           var duracao = Date.now() - inicio;
+          registro.ocrFimEm = Date.now();
           if (chrome.runtime.lastError) {
+            eventoDeAnexo(registro, "OCR_FINISHED", {
+              de: estadoDoRegistro(registro),
+              para: estadoDoRegistro(registro),
+              etapa: "ocr_fim",
+              motivo: "extensão indisponível",
+              ok: false,
+              erroTecnico: "extensao_indisponivel",
+              ms: duracao,
+            });
             mudarEstado(registro, "erro", "ANALYSIS_FAILED", "extensão indisponível", {
               ms: duracao,
+              etapa: "ocr_fim",
+              erroTecnico: "extensao_indisponivel",
             });
             registro.erro = "extensão indisponível";
             analisar();
@@ -2837,8 +3267,22 @@
           }
           if (!resposta || resposta.ok === false) {
             var motivoFalha = (resposta && resposta.erro) || "falha ao ler";
+            var erroTecnico = sanitizarErroTecnico(
+              (resposta && resposta.codigo) || motivoFalha,
+            );
+            eventoDeAnexo(registro, "OCR_FINISHED", {
+              de: estadoDoRegistro(registro),
+              para: estadoDoRegistro(registro),
+              etapa: "ocr_fim",
+              motivo: motivoFalha,
+              ok: false,
+              erroTecnico: erroTecnico,
+              ms: duracao,
+            });
             mudarEstado(registro, "erro", "ANALYSIS_FAILED", motivoFalha, {
               ms: duracao,
+              etapa: "ocr_fim",
+              erroTecnico: erroTecnico,
             });
             registro.erro = motivoFalha;
             analisar();
@@ -2846,10 +3290,20 @@
           }
 
           var texto = String(resposta.texto || "");
+          eventoDeAnexo(registro, "OCR_FINISHED", {
+            de: estadoDoRegistro(registro),
+            para: estadoDoRegistro(registro),
+            etapa: "ocr_fim",
+            motivo: "extração local concluída",
+            ok: true,
+            caracteres: texto.length,
+            ms: duracao,
+          });
           if (!texto.trim()) {
             // Sem texto legível não é o mesmo que "sem dados sensíveis".
             mudarEstado(registro, "vazio", "ANALYSIS_COMPLETED", "sem texto legível", {
               ms: duracao,
+              etapa: "resultado_ocr",
             });
             analisar();
             return;
@@ -2863,11 +3317,13 @@
           registro.regrasDesatualizadas = false;
           mudarEstado(registro, "pronto", "ANALYSIS_COMPLETED", "leitura concluída", {
             ms: duracao,
+            etapa: "resultado_ocr",
             deteccoes: registro.deteccoes.length,
           });
           eventoDeAnexo(registro, "RESULT_APPLIED", {
             de: "analisando",
             para: "analisado",
+            etapa: "resultado_ocr",
             motivo: "resultado associado à composição atual",
             ms: duracao,
             deteccoes: registro.deteccoes.length,
@@ -2880,6 +3336,15 @@
       if (!registroAtivo(registro)) return;
       registro.status = "erro";
       registro.erro = "extensão recarregada";
+      registro.ocrFimEm = Date.now();
+      eventoDeAnexo(registro, "OCR_FINISHED", {
+        de: "analisando",
+        para: estadoDoRegistro(registro),
+        etapa: "ocr_inicio",
+        motivo: "extensão recarregada",
+        ok: false,
+        erroTecnico: "extensao_recarregada",
+      });
       registrarDiagnostico("falha", { tipo: registro.tipo, motivo: "envio" });
       analisar();
     }
@@ -2994,6 +3459,17 @@
       }
       for (i = 0; i < observacoes.length; i++) {
         if (livre(i) && observacoes[i].tipo === "arquivo") return i;
+      }
+    }
+    // Passada 3: o cartão antigo saiu do DOM (troca de miniatura/rótulo) e a
+    // representação nova ainda não tem nome. O MESMO registro assume a nova
+    // representação do mesmo tipo em vez de virar pendência/segundo anexo.
+    if (etapa === 3 && (!registro.ancora || !registro.ancora.isConnected)) {
+      for (i = 0; i < observacoes.length; i++) {
+        if (!livre(i)) continue;
+        if (observacoes[i].tipo === registro.tipo || observacoes[i].tipo === "arquivo") {
+          return i;
+        }
       }
     }
     return -1;
@@ -3275,7 +3751,7 @@
    * em captura, PDF sem File ou captura que falhou). A contagem é por anexo
    * lógico, nunca por elemento do DOM.
    */
-  function atualizarPendencias(observacoes, usadas) {
+  function atualizarPendencias(observacoes, usadas, cartoesLivres) {
     var anteriores = estado.pendentesVisuais || [];
     var agora = Date.now();
     var proximas = [];
@@ -3299,6 +3775,19 @@
         desde: desde,
       });
     }
+    // Cartão de anexo reconhecido sem miniatura/nome legível e sem registro:
+    // uma pendência lógica (nunca "sem detecção" enquanto não houver bytes).
+    (cartoesLivres || []).forEach(function (cartao) {
+      var chaveCartao = "cartao|" + identidadeDoElemento(cartao);
+      var desdeCartao = agora;
+      for (var kc = 0; kc < anteriores.length; kc++) {
+        if (anteriores[kc].chave === chaveCartao) {
+          desdeCartao = anteriores[kc].desde;
+          break;
+        }
+      }
+      proximas.push({ chave: chaveCartao, tipo: "arquivo", rotulo: "", desde: desdeCartao });
+    });
 
     var mudou = proximas.length !== anteriores.length;
     if (!mudou) {
@@ -3746,7 +4235,7 @@
 
     // Passada 1: âncora/origem. Passada 2: nome/chave/posição/tipo. Fazer as
     // âncoras primeiro impede um registro sem chip de roubar o chip de outro.
-    for (var etapa = 1; etapa <= 2; etapa++) {
+    for (var etapa = 1; etapa <= 3; etapa++) {
       estado.anexos.forEach(function (registro) {
         if (casados[registro.id]) return;
         var indice = casar(registro, observacoes, usadas, etapa);
@@ -3949,6 +4438,36 @@
       });
     }
 
+    // PASSO 4c — cartão de anexo reconhecido sem miniatura/nome legível. Um
+    // registro ainda sem representação assume esse cartão (mesmo tipo lógico,
+    // mesma identidade) em vez de ser removido por falta de leitura visual.
+    var cartoesLivres = (composicao.cartoesSemLista || []).slice();
+    estado.anexos.forEach(function (registro) {
+      if (casados[registro.id] || registro.provisorio) return;
+      if (!cartoesLivres.length) return;
+      var cartao = cartoesLivres.shift();
+      registro.ancora = cartao;
+      registro.cartaoVisual = cartao;
+      registro.ancoraImagem = "";
+      registro.chaveVisual = "";
+      registro.assinaturaVisual = "";
+      registro.provisorio = false;
+      registro.presenca = "confirmada";
+      registro.vistoEm = Date.now();
+      registro.faltas = 0;
+      registro.primeiraFaltaEm = 0;
+      registro.ultimaFaltaEm = 0;
+      casados[registro.id] = true;
+      registrarDiagnostico("VINCULO_CARTAO", {
+        anexo: registro.id,
+        tipo: registro.tipo,
+        cartao: identidadeDoElemento(cartao),
+        motivo: "cartão reconhecido sem miniatura/nome legível",
+      });
+      processarRegistro(registro);
+    });
+    composicao.cartoesSemRepresentacao = cartoesLivres.length;
+
     // Quantos anexos a ferramenta deixou de desenhar. Só existe remoção quando
     // a faixa mostra MENOS itens do que o Sentinela tem registros: um re-render
     // mantém a contagem e não pode apagar resultado nenhum. `representacoes`
@@ -4097,7 +4616,7 @@
         aplicarPresenca(registro, observacoes[indice]);
       });
     }
-    var mudouPendencias = atualizarPendencias(observacoes, usadas);
+    var mudouPendencias = atualizarPendencias(observacoes, usadas, cartoesLivres);
     // Uma linha por MUDANÇA da composição, não por leitura: o anel precisa
     // guardar a sequência, não a repetição de cada quadro.
     var assinaturaDiagnostico =
@@ -5736,7 +6255,7 @@
         var tipoRetido = document.createElement("b");
         tipoRetido.textContent = ROTULOS_ANEXO[pendente.tipo] || "Anexo";
         var nomeRetido = document.createElement("span");
-        var etiqueta = pendente.rotulo || "anexado no chat";
+        var etiqueta = pendente.rotulo || "anexo sem nome";
         nomeRetido.textContent = etiqueta.length > 22 ? etiqueta.slice(0, 20) + "…" : etiqueta;
         var estadoRetido = document.createElement("span");
         estadoRetido.className = "estado";
@@ -6774,6 +7293,30 @@
       // captura e processamento: nenhum conteúdo, nome ou texto extraído.
       if (typeof responder === "function") {
         var leitura = regiaoDoCompositorDetalhada();
+        var eventos = estado.diagnosticoAnexos.slice(-400);
+        // Rastreamento de UM anexo: o último registro de imagem (ou o último
+        // anexo registrado). Permite copiar só o ciclo pedido, sem misturar
+        // outros arquivos da mesma sessão.
+        var focoId = "";
+        for (var fi = eventos.length - 1; fi >= 0; fi--) {
+          if (eventos[fi].anexo && eventos[fi].tipo === "imagem") {
+            focoId = eventos[fi].anexo;
+            break;
+          }
+        }
+        if (!focoId) {
+          for (var fj = eventos.length - 1; fj >= 0; fj--) {
+            if (eventos[fj].anexo) {
+              focoId = eventos[fj].anexo;
+              break;
+            }
+          }
+        }
+        var eventosDoFoco = focoId
+          ? eventos.filter(function (item) {
+              return item.anexo === focoId;
+            })
+          : [];
         responder({
           ok: true,
           build: DIAG_BUILD,
@@ -6786,14 +7329,20 @@
             naoVerificado: Boolean(estado.anexoNaoVerificado),
             registros: estado.anexos.map(function (registro) {
               return {
+                id: registro.id,
                 tipo: registro.tipo,
                 via: registro.via,
                 estado: estadoDoRegistro(registro),
+                estadoUpload: registro.estadoUpload || "",
+                origemBytes: registro.origemBytes || "",
+                arquivoOriginal: Boolean(registro.arquivoOriginal),
+                erroTecnico: registro.erro ? sanitizarErroTecnico(registro.erro) : "",
               };
             }),
             censo: censoDoCompositor(leitura.regiao),
           },
-          eventos: estado.diagnosticoAnexos.slice(-400),
+          foco: { anexo: focoId, eventos: eventosDoFoco },
+          eventos: eventos,
         });
       }
       return;

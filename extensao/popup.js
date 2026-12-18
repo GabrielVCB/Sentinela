@@ -241,6 +241,7 @@ async function coletarDiagnostico() {
     const pacote = {
       build: resposta.build || "desconhecido",
       coletadoEm: new Date().toISOString(),
+      foco: resposta.foco || null,
       eventos: eventos,
     };
     const texto = JSON.stringify(pacote, null, 2);

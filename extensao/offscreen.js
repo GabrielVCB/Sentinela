@@ -140,6 +140,7 @@ chrome.runtime.onMessage.addListener((mensagem, remetente, responder) => {
       console.warn("[Sentinela] falha na extração local:", detalhe);
       responder({
         ok: false,
+        codigo: anexo.tipo === "pdf" ? "falha_pdf" : "falha_ocr",
         erro:
           anexo.tipo === "pdf"
             ? "Não foi possível ler o PDF."
