@@ -1561,7 +1561,7 @@
   var PRAZO_ANEXO_NAO_DESENHADO = 6000;
   // Etiqueta do build de diagnóstico. Não altera comportamento: serve para
   // confirmar, no navegador, que o código em execução é o deste arquivo.
-  var DIAG_BUILD = "5.0.9-fix9";
+  var DIAG_BUILD = "5.0.9-fix10";
   var INTERVALO_NOVA_CAPTURA = 20000;
   // Leitura de bytes sem fim (FileReader travado, arquivo preso, aba suspensa).
   // O vigia de operações encerra em falha declarada, nunca em "lendo…".
@@ -6381,11 +6381,11 @@
     "button.acao.primario{background:#171716;border-color:#171716;color:#fdfdfb;}",
     "button.acao.primario:hover{background:#2a2823;border-color:#2a2823;color:#fdfdfb;}",
     ":host([data-tema=\"escuro\"]){color:#ece9e2;}",
-    ":host([data-tema=\"escuro\"]) .painel{background:rgba(32,31,29,.92);color:#ece9e2;",
+    ":host([data-tema=\"escuro\"]) .painel{background:rgba(32,31,29,.88);color:#ece9e2;",
     "border-color:rgba(236,233,226,.14);box-shadow:0 18px 44px rgba(0,0,0,.42),0 2px 8px rgba(0,0,0,.2);}",
-    ":host([data-tema=\"escuro\"]) .painel.risco-baixo{background:color-mix(in srgb,#16a34a 10%,rgba(32,31,29,.92));}",
-    ":host([data-tema=\"escuro\"]) .painel.risco-medio{background:color-mix(in srgb,#f59e0b 10%,rgba(32,31,29,.92));}",
-    ":host([data-tema=\"escuro\"]) .painel.risco-alto{background:color-mix(in srgb,#dc2626 10%,rgba(32,31,29,.92));}",
+    ":host([data-tema=\"escuro\"]) .painel.risco-baixo{background:color-mix(in srgb,#16a34a 10%,rgba(32,31,29,.88));}",
+    ":host([data-tema=\"escuro\"]) .painel.risco-medio{background:color-mix(in srgb,#f59e0b 10%,rgba(32,31,29,.88));}",
+    ":host([data-tema=\"escuro\"]) .painel.risco-alto{background:color-mix(in srgb,#dc2626 10%,rgba(32,31,29,.88));}",
     ":host([data-tema=\"escuro\"]) .contagem{color:#9a958a;}",
     ":host([data-tema=\"escuro\"]) .tipos li{border-color:rgba(236,233,226,.14);color:#dedad2;",
     "background:rgba(255,255,255,.05);}",
@@ -6425,17 +6425,17 @@
     "@keyframes sentinela-modal{from{opacity:0;transform:translateY(10px) scale(.975);}",
     "to{opacity:1;transform:none;}}",
     // 5.0 — superfícies, semântica de risco e acessibilidade.
-    ".painel{background:rgba(255,255,252,.97);border-color:#dce4e0;border-radius:12px;",
+    ".painel{background:rgba(255,255,252,.90);border-color:#dce4e0;border-radius:12px;",
     "backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);",
     "box-shadow:0 14px 36px rgba(10,25,20,.14),0 2px 8px rgba(10,25,20,.05);}",
     ".painel::before{width:4px;background:#8a9691;}",
-    ".painel.sem-deteccao{background:color-mix(in srgb,#01986d 5%,#ffffff);border-color:#cfe6dd;}",
+    ".painel.sem-deteccao{background:color-mix(in srgb,#01986d 5%,rgba(255,255,255,.90));border-color:#cfe6dd;}",
     ".painel.sem-deteccao::before{background:#01986d;}",
-    ".painel.risco-baixo{background:color-mix(in srgb,#01986d 6%,#ffffff);border-color:#cfe6dd;}",
+    ".painel.risco-baixo{background:color-mix(in srgb,#01986d 6%,rgba(255,255,255,.90));border-color:#cfe6dd;}",
     ".painel.risco-baixo::before{background:#01986d;}",
-    ".painel.risco-medio{background:color-mix(in srgb,#e5a13d 7%,#ffffff);border-color:#ead7b7;}",
+    ".painel.risco-medio{background:color-mix(in srgb,#e5a13d 7%,rgba(255,255,255,.90));border-color:#ead7b7;}",
     ".painel.risco-medio::before{background:#e5a13d;}",
-    ".painel.risco-alto{background:color-mix(in srgb,#d94b58 6%,#ffffff);border-color:#eccbd0;}",
+    ".painel.risco-alto{background:color-mix(in srgb,#d94b58 6%,rgba(255,255,255,.90));border-color:#eccbd0;}",
     ".painel.risco-alto::before{background:#d94b58;}",
     ".conteudo{padding:13px 44px 12px 17px;gap:9px;}",
     ".nivel{font-size:10px;letter-spacing:.13em;gap:7px;}",
